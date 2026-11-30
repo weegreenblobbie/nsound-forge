@@ -1,0 +1,131 @@
+# Musical terminology glossary for automatic Wikipedia links and hover popups.
+# Each entry defines a canonical term, optional comma-separated aliases,
+# a Wikipedia reference URL, and a concise hover summary.
+
+- term: major scale
+  aliases: major scales
+  url: https://en.wikipedia.org/wiki/Major_scale
+  summary: A seven-note diatonic scale following the whole/half-step pattern W-W-H-W-W-W-H.
+
+- term: minor scale
+  aliases: minor scales
+  url: https://en.wikipedia.org/wiki/Minor_scale
+  summary: A seven-note diatonic scale featuring a lowered third scale degree (natural, harmonic, or melodic).
+
+- term: accidental
+  aliases: accidentals
+  url: https://en.wikipedia.org/wiki/Accidental_(music)
+  summary: A symbol (sharp, flat, or natural) that raises, lowers, or restores a pitch outside the key signature.
+
+- term: key signature
+  aliases: key signatures
+  url: https://en.wikipedia.org/wiki/Key_signature
+  summary: Sharps or flats placed after the clef indicating which notes stay altered throughout a piece.
+
+- term: scale degree
+  aliases: scale degrees
+  url: https://en.wikipedia.org/wiki/Degree_(music)
+  summary: The numbered position (1-7) of a pitch relative to the tonic of a scale.
+
+- term: tonic drone
+  url: https://en.wikipedia.org/wiki/Drone_(music)
+  summary: A sustained tonic pitch that anchors your ear to the key center while hearing other scale degrees.
+
+- term: tonic
+  url: https://en.wikipedia.org/wiki/Tonic_(music)
+  summary: The first scale degree (home pitch) that establishes a key's tonal center.
+
+- term: cadence
+  aliases: cadences
+  url: https://en.wikipedia.org/wiki/Cadence
+  summary: A harmonic progression (such as I-IV-V-I) that establishes or resolves a tonal center.
+
+- term: major triad
+  aliases: major triads
+  url: https://en.wikipedia.org/wiki/Major_chord
+  summary: A three-note chord built from a root, a major third (4 semitones), and a perfect fifth (7 semitones).
+
+- term: minor triad
+  aliases: minor triads
+  url: https://en.wikipedia.org/wiki/Minor_chord
+  summary: A three-note chord built from a root, a minor third (3 semitones), and a perfect fifth (7 semitones).
+
+- term: triad
+  aliases: triads
+  url: https://en.wikipedia.org/wiki/Triad_(music)
+  summary: A three-note chord stacked in thirds (root, third, and fifth).
+
+- term: root position
+  url: https://en.wikipedia.org/wiki/Root_(chord)
+  summary: A chord voicing in which the root note is the lowest sounding pitch.
+
+- term: chord
+  aliases: chords
+  url: https://en.wikipedia.org/wiki/Chord_(music)
+  summary: Two or more pitches sounded together (or arpeggiated) to form harmony.
+
+- term: treble clef
+  aliases: treble staff
+  url: https://en.wikipedia.org/wiki/Clef#Treble_clef
+  summary: The G clef, circling the second line from the bottom to mark G4 above Middle C.
+
+- term: bass clef
+  aliases: bass staff
+  url: https://en.wikipedia.org/wiki/Clef#Bass_clef
+  summary: The F clef, whose two dots bracket the fourth line from the bottom to mark F3 below Middle C.
+
+- term: grand staff
+  url: https://en.wikipedia.org/wiki/Staff_(music)#Grand_staff
+  summary: A treble staff and bass staff joined by a brace for keyboard music.
+
+- term: Middle C
+  url: https://en.wikipedia.org/wiki/C_(musical_note)#Middle_C
+  summary: The C nearest the center of the piano (C4, MIDI 60, ~261.63 Hz), sitting on one ledger line between treble and bass staves.
+
+- term: landmark note
+  aliases: landmark notes
+  url: https://en.wikipedia.org/wiki/Sight-reading
+  summary: Anchor pitches on the staff (such as Middle C, Treble G, and Bass F) used to read nearby notes by interval.
+
+- term: note value
+  aliases: note values
+  url: https://en.wikipedia.org/wiki/Note_value
+  summary: The relative duration of a note (whole, half, quarter, eighth) measured in beats.
+
+- term: meter
+  url: https://en.wikipedia.org/wiki/Metre_(music)
+  summary: The recurring grouping of strong and weak beats into bars (such as 4/4 or 3/4).
+
+- term: downbeat
+  aliases: downbeats
+  url: https://en.wikipedia.org/wiki/Beat_(music)#Downbeat_and_upbeat
+  summary: The accented first beat of each measure.
+
+- term: melodic motion
+  url: https://en.wikipedia.org/wiki/Melodic_motion
+  summary: How a melody moves from one pitch to the next by step, skip, or leap.
+
+- term: step
+  aliases: steps
+  url: https://en.wikipedia.org/wiki/Steps_and_skips
+  summary: Motion between two adjacent scale degrees (a 2nd).
+
+- term: skip
+  aliases: skips
+  url: https://en.wikipedia.org/wiki/Steps_and_skips
+  summary: Motion spanning a 3rd (skipping one scale note in between).
+
+- term: leap
+  aliases: leaps
+  url: https://en.wikipedia.org/wiki/Steps_and_skips
+  summary: Melodic motion larger than a 3rd (such as a 4th, 5th, or octave).
+
+- term: pitch
+  aliases: pitches
+  url: https://en.wikipedia.org/wiki/Pitch_(music)
+  summary: The perceived highness or lowness of a sound, determined primarily by its fundamental frequency.
+
+- term: interval
+  aliases: intervals
+  url: https://en.wikipedia.org/wiki/Interval_(music)
+  summary: The distance in pitch between two notes.

@@ -1,0 +1,10 @@
+"""Top-level aliases and exported files for NsoundForge."""
+
+exports_files([
+    "requirements.txt",
+])
+
+alias(
+    name = "server",
+    actual = "//nsound_forge:server",
+)

@@ -1,0 +1,416 @@
+/**
+ * VexFlow 5 musical notation renderer for Treble, Bass, and Grand Staff.
+ */
+(function () {
+  "use strict";
+
+  const SHARP_NAMES = ["c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b"];
+  const FLAT_NAMES = ["c", "db", "d", "eb", "e", "f", "gb", "g", "ab", "a", "bb", "b"];
+  const FLAT_KEYS = new Set(["F", "Bb", "Eb", "Ab", "Db", "Gb", "Cb", "Dm", "Gm", "Cm", "Fm"]);
+
+  const COLORS = {
+    default: "#1e293b",
+    active: "#2563eb",
+    correct: "#16a34a",
+    wrong: "#dc2626",
+    played: "#d97706",
+    live: "#0284c7",
+  };
+
+  function getVexFlow() {
+    return window.VexFlow || (window.Vex && window.Vex.Flow) || null;
+  }
+
+  function midiToVexKey(midi, preferFlats) {
+    const names = preferFlats ? FLAT_NAMES : SHARP_NAMES;
+    const octave = Math.floor(midi / 12) - 1;
+    return `${names[((midi % 12) + 12) % 12]}/${octave}`;
+  }
+
+  function midiToLabel(midi, preferFlats) {
+    const vex = midiToVexKey(midi, preferFlats);
+    const [pitch, octave] = vex.split("/");
+    return pitch[0].toUpperCase() + pitch.slice(1) + octave;
+  }
+
+  function styleNote(staveNote, color) {
+    staveNote.setStyle({ fillStyle: color, strokeStyle: color });
+    return staveNote;
+  }
+
+  function makeStaveNote(VF, keys, duration, clef, color) {
+    const note = new VF.StaveNote({
+      keys: keys.slice(),
+      duration,
+      clef,
+    });
+    return styleNote(note, color);
+  }
+
+  function addBottomAnnotation(VF, staveNote, text) {
+    if (!VF.Annotation) return;
+    const annotation = new VF.Annotation(text)
+      .setFont("system-ui", 11, "bold")
+      .setVerticalJustification(VF.Annotation.VerticalJustify.BOTTOM);
+    staveNote.addModifier(annotation, 0);
+  }
+
+  /**
+   * Draw an overlay note (off-staff live held note or wrong played note) at a
+   * fixed X coordinate near the right end of the stave so existing target notes
+   * never shift horizontally.
+   */
+  function drawFixedOverlayNote(VF, context, stave, staveNote, keySig, xPos) {
+    staveNote.setStave(stave);
+    const voice = new VF.Voice({ numBeats: 4, beatValue: 4 }).setMode(
+      VF.Voice.Mode.SOFT
+    );
+    voice.addTickables([staveNote]);
+    if (VF.Accidental && VF.Accidental.applyAccidentals) {
+      VF.Accidental.applyAccidentals([voice], keySig);
+    }
+    const tc = new VF.TickContext();
+    tc.addTickable(staveNote).preFormat().setX(xPos);
+    staveNote.setContext(context).draw();
+  }
+
+  function buildTargetNotesAndHighlightLive(VF, clef, options) {
+    const {
+      targetVexNotes = [],
+      targetMidi = [],
+      sequential = false,
+      stepMode = false,
+      stepIndex = 0,
+      status = "pending",
+      liveMidi = [],
+    } = options;
+
+    const liveSet = new Set(liveMidi);
+    const matchedLive = new Set();
+    const notes = [];
+
+    if (sequential && targetVexNotes.length > 1) {
+      const dur = options.noteDuration || (targetVexNotes.length >= 6 ? "8" : "q");
+      targetVexNotes.forEach((vexKey, idx) => {
+        const midiVal = targetMidi[idx];
+        let color = COLORS.default;
+        if (stepMode) {
+          if (status === "correct" || idx < stepIndex) {
+            color = COLORS.correct;
+          } else if (status === "wrong" && idx === stepIndex) {
+            color = COLORS.wrong;
+          } else if (status === "pending" && idx === stepIndex) {
+            color = COLORS.active;
+          }
+        } else {
+          if (status === "correct") color = COLORS.correct;
+          else if (status === "wrong") color = COLORS.wrong;
+        }
+
+        // Highlight existing matching note in place instead of appending a new note.
+        if (midiVal !== undefined && liveSet.has(midiVal)) {
+          color = COLORS.live;
+          matchedLive.add(midiVal);
+        }
+
+        notes.push(makeStaveNote(VF, [vexKey], dur, clef, color));
+      });
+    } else if (targetVexNotes.length > 0) {
+      const dur = options.noteDuration || (targetVexNotes.length > 1 ? "h" : "w");
+      let baseColor = COLORS.default;
+      if (status === "correct") baseColor = COLORS.correct;
+      if (status === "wrong") baseColor = COLORS.wrong;
+
+      const chordNote = makeStaveNote(VF, targetVexNotes, dur, clef, baseColor);
+
+      // Highlight individual matching noteheads in place (whole note if all match).
+      let matchCount = 0;
+      targetMidi.forEach((midiVal, idx) => {
+        if (liveSet.has(midiVal)) {
+          matchedLive.add(midiVal);
+          matchCount += 1;
+          if (chordNote.setKeyStyle) {
+            chordNote.setKeyStyle(idx, {
+              fillStyle: COLORS.live,
+              strokeStyle: COLORS.live,
+            });
+          }
+        }
+      });
+      if (matchCount > 0 && matchCount === targetVexNotes.length) {
+        styleNote(chordNote, COLORS.live);
+      }
+
+      notes.push(chordNote);
+    }
+
+    const unmatchedLive = Array.from(liveSet)
+      .filter((m) => !matchedLive.has(m))
+      .sort((a, b) => a - b);
+
+    return { notes, unmatchedLive };
+  }
+
+  function renderSingleStaff(VF, context, width, clef, options) {
+    const keySig = options.keySignature || "C";
+    const preferFlats = FLAT_KEYS.has(keySig);
+    const stave = new VF.Stave(14, 24, width - 28);
+    stave.addClef(clef);
+    if (keySig && keySig !== "C") {
+      stave.addKeySignature(keySig);
+    }
+    if (options.timeSignature) {
+      stave.addTimeSignature(options.timeSignature);
+    }
+    stave.setContext(context).draw();
+
+    const { notes: staveNotes, unmatchedLive } = buildTargetNotesAndHighlightLive(
+      VF,
+      clef,
+      options
+    );
+
+    const availableWidth = Math.max(
+      140,
+      stave.getNoteEndX() - stave.getNoteStartX()
+    );
+    // Reserve a fixed right-side slot so target notes never shift horizontally.
+    const mainFormatWidth = Math.max(100, availableWidth - 95);
+    const overlayX = Math.max(40, availableWidth - 52);
+
+    if (staveNotes.length > 0) {
+      const voice = new VF.Voice({ numBeats: 4, beatValue: 4 }).setMode(
+        VF.Voice.Mode.SOFT
+      );
+      voice.addTickables(staveNotes);
+      if (VF.Accidental && VF.Accidental.applyAccidentals) {
+        VF.Accidental.applyAccidentals([voice], keySig);
+      }
+      new VF.Formatter().joinVoices([voice]).format([voice], mainFormatWidth);
+      voice.draw(context, stave);
+    }
+
+    // Draw off-staff held note(s) or wrong played note in the fixed right slot.
+    if (unmatchedLive.length > 0) {
+      const liveKeys = unmatchedLive.map((m) => midiToVexKey(m, preferFlats));
+      const liveNote = makeStaveNote(VF, liveKeys, "q", clef, COLORS.live);
+      addBottomAnnotation(
+        VF,
+        liveNote,
+        unmatchedLive.map((m) => midiToLabel(m, preferFlats)).join("+")
+      );
+      drawFixedOverlayNote(VF, context, stave, liveNote, keySig, overlayX);
+    } else if (options.status === "wrong" && (options.playedMidi || []).length > 0) {
+      const sortedPlayed = Array.from(new Set(options.playedMidi)).sort(
+        (a, b) => a - b
+      );
+      const playedKeys = sortedPlayed.map((m) => midiToVexKey(m, preferFlats));
+      const playedNote = makeStaveNote(VF, playedKeys, "q", clef, COLORS.played);
+      addBottomAnnotation(
+        VF,
+        playedNote,
+        `Played ${sortedPlayed.map((m) => midiToLabel(m, preferFlats)).join("+")}`
+      );
+      drawFixedOverlayNote(VF, context, stave, playedNote, keySig, overlayX);
+    }
+  }
+
+  function renderGrandStaff(VF, context, width, options) {
+    const keySig = options.keySignature || "C";
+    const preferFlats = FLAT_KEYS.has(keySig);
+    const trebleStave = new VF.Stave(22, 16, width - 40).addClef("treble");
+    const bassStave = new VF.Stave(22, 114, width - 40).addClef("bass");
+    if (keySig && keySig !== "C") {
+      trebleStave.addKeySignature(keySig);
+      bassStave.addKeySignature(keySig);
+    }
+    trebleStave.setContext(context).draw();
+    bassStave.setContext(context).draw();
+
+    new VF.StaveConnector(trebleStave, bassStave)
+      .setType(VF.StaveConnector.type.BRACE)
+      .setContext(context)
+      .draw();
+    new VF.StaveConnector(trebleStave, bassStave)
+      .setType(VF.StaveConnector.type.SINGLE_LEFT)
+      .setContext(context)
+      .draw();
+
+    const targetMidi = options.targetMidi || [];
+    const liveSet = new Set(options.liveMidi || []);
+    const matchedLive = new Set();
+
+    const trebleMidi = targetMidi.filter((m) => m >= 60).sort((a, b) => a - b);
+    const bassMidi = targetMidi.filter((m) => m < 60).sort((a, b) => a - b);
+
+    const baseColor =
+      options.status === "correct"
+        ? COLORS.correct
+        : options.status === "wrong"
+          ? COLORS.wrong
+          : COLORS.default;
+
+    const availableWidth = Math.max(
+      140,
+      trebleStave.getNoteEndX() - trebleStave.getNoteStartX()
+    );
+    const mainFormatWidth = Math.max(100, availableWidth - 95);
+    const overlayX = Math.max(40, availableWidth - 52);
+
+    const voices = [];
+
+    function buildStaffChord(midiList, clef, stave) {
+      if (midiList.length === 0) return;
+      const keys = midiList.map((m) => midiToVexKey(m, preferFlats));
+      const chordNote = makeStaveNote(VF, keys, "h", clef, baseColor);
+      let matches = 0;
+      midiList.forEach((m, idx) => {
+        if (liveSet.has(m)) {
+          matchedLive.add(m);
+          matches += 1;
+          if (chordNote.setKeyStyle) {
+            chordNote.setKeyStyle(idx, {
+              fillStyle: COLORS.live,
+              strokeStyle: COLORS.live,
+            });
+          }
+        }
+      });
+      if (matches > 0 && matches === midiList.length) {
+        styleNote(chordNote, COLORS.live);
+      }
+      const v = new VF.Voice({ numBeats: 4, beatValue: 4 }).setMode(VF.Voice.Mode.SOFT);
+      v.addTickables([chordNote]);
+      if (VF.Accidental && VF.Accidental.applyAccidentals) {
+        VF.Accidental.applyAccidentals([v], keySig);
+      }
+      voices.push({ voice: v, stave });
+    }
+
+    buildStaffChord(trebleMidi, "treble", trebleStave);
+    buildStaffChord(bassMidi, "bass", bassStave);
+
+    if (voices.length > 0) {
+      new VF.Formatter()
+        .joinVoices(voices.map((x) => x.voice))
+        .format(
+          voices.map((x) => x.voice),
+          mainFormatWidth
+        );
+      voices.forEach(({ voice, stave }) => voice.draw(context, stave));
+    }
+
+    const unmatchedLive = Array.from(liveSet)
+      .filter((m) => !matchedLive.has(m))
+      .sort((a, b) => a - b);
+
+    const liveTreble = unmatchedLive.filter((m) => m >= 60);
+    const liveBass = unmatchedLive.filter((m) => m < 60);
+
+    if (liveTreble.length > 0) {
+      const ln = makeStaveNote(
+        VF,
+        liveTreble.map((m) => midiToVexKey(m, preferFlats)),
+        "q",
+        "treble",
+        COLORS.live
+      );
+      addBottomAnnotation(
+        VF,
+        ln,
+        liveTreble.map((m) => midiToLabel(m, preferFlats)).join("+")
+      );
+      drawFixedOverlayNote(VF, context, trebleStave, ln, keySig, overlayX);
+    } else if (options.status === "wrong" && (options.playedMidi || []).some((m) => m >= 60)) {
+      const played = Array.from(new Set(options.playedMidi.filter((m) => m >= 60))).sort(
+        (a, b) => a - b
+      );
+      const pn = makeStaveNote(
+        VF,
+        played.map((m) => midiToVexKey(m, preferFlats)),
+        "q",
+        "treble",
+        COLORS.played
+      );
+      addBottomAnnotation(
+        VF,
+        pn,
+        `Played ${played.map((m) => midiToLabel(m, preferFlats)).join("+")}`
+      );
+      drawFixedOverlayNote(VF, context, trebleStave, pn, keySig, overlayX);
+    }
+
+    if (liveBass.length > 0) {
+      const ln = makeStaveNote(
+        VF,
+        liveBass.map((m) => midiToVexKey(m, preferFlats)),
+        "q",
+        "bass",
+        COLORS.live
+      );
+      addBottomAnnotation(
+        VF,
+        ln,
+        liveBass.map((m) => midiToLabel(m, preferFlats)).join("+")
+      );
+      drawFixedOverlayNote(VF, context, bassStave, ln, keySig, overlayX);
+    } else if (options.status === "wrong" && (options.playedMidi || []).some((m) => m < 60)) {
+      const played = Array.from(new Set(options.playedMidi.filter((m) => m < 60))).sort(
+        (a, b) => a - b
+      );
+      const pn = makeStaveNote(
+        VF,
+        played.map((m) => midiToVexKey(m, preferFlats)),
+        "q",
+        "bass",
+        COLORS.played
+      );
+      addBottomAnnotation(
+        VF,
+        pn,
+        `Played ${played.map((m) => midiToLabel(m, preferFlats)).join("+")}`
+      );
+      drawFixedOverlayNote(VF, context, bassStave, pn, keySig, overlayX);
+    }
+  }
+
+  function renderExercise(container, options) {
+    container.innerHTML = "";
+    const VF = getVexFlow();
+    if (!VF) {
+      const msg = document.createElement("p");
+      msg.className = "muted";
+      msg.textContent = "Notation renderer (VexFlow 5) unavailable offline.";
+      container.appendChild(msg);
+      return;
+    }
+
+    const clef = options.clef || "treble";
+    const isGrand = clef === "grand";
+    const width = 560;
+    const height = isGrand ? 245 : 155;
+
+    const renderer = new VF.Renderer(container, VF.Renderer.Backends.SVG);
+    renderer.resize(width, height);
+    const context = renderer.getContext();
+
+    if (isGrand) {
+      renderGrandStaff(VF, context, width, options);
+    } else {
+      renderSingleStaff(VF, context, width, clef, options);
+    }
+
+    const svg = container.querySelector("svg");
+    if (svg) {
+      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      svg.removeAttribute("width");
+      svg.removeAttribute("height");
+    }
+  }
+
+  window.NsoundNotation = {
+    midiToVexKey,
+    midiToLabel,
+    renderExercise,
+  };
+})();

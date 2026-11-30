@@ -1,0 +1,35 @@
+"""Bazel module for NsoundForge."""
+
+module(name = "nsound_forge")
+
+# Register apple_support before rules_cc (transitively via rules_python) for Bazel 9 on macOS.
+bazel_dep(name = "apple_support", version = "2.11.0")
+bazel_dep(name = "rules_python", version = "2.5.1")
+bazel_dep(name = "nsound", version = "0.0.0")
+
+archive_override(
+    module_name = "nsound",
+    integrity = "sha256-I5cvOVOZ1XPlqEyOjbt7UQpQXkaO2i3fzKPmmd0sT4s=",
+    strip_prefix = "nsound-b5d89a2fd63524b2d498e005f8563c9f2863745f",
+    urls = ["https://github.com/weegreenblobbie/nsound/archive/b5d89a2fd63524b2d498e005f8563c9f2863745f.tar.gz"],
+)
+
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(
+    is_default = True,
+    python_version = "3.12",
+)
+
+pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
+pip.parse(
+    hub_name = "nsound_forge_pypi",
+    python_version = "3.12",
+    requirements_lock = "//:requirements.txt",
+)
+use_repo(pip, "nsound_forge_pypi")
+
+rules_python_config = use_extension(
+    "@rules_python//python/extensions:config.bzl",
+    "config",
+)
+rules_python_config.explicit_init_py(default = True)

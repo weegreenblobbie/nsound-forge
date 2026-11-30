@@ -221,3 +221,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Bazel outputs
+/bazel-*
+
+# Local SQLite database
+data/
+
+# Local agent configs and logins
+agy-cfg/
+claude-cfg/
+

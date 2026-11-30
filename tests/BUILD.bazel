@@ -1,0 +1,50 @@
+"""Unit tests for NsoundForge."""
+
+load("@rules_python//python:defs.bzl", "py_test")
+
+py_test(
+    name = "test_audio_engine",
+    size = "small",
+    srcs = ["test_audio_engine.py"],
+    deps = [
+        "//nsound_forge:app",
+        "//nsound_forge:audio_engine",
+        "@nsound_forge_pypi//pytest",
+    ],
+)
+
+py_test(
+    name = "test_srs",
+    size = "small",
+    srcs = ["test_srs.py"],
+    deps = [
+        "//nsound_forge:app",
+        "//nsound_forge:curriculum",
+        "//nsound_forge:db",
+        "//nsound_forge:srs",
+        "@nsound_forge_pypi//pytest",
+    ],
+)
+
+py_test(
+    name = "test_curriculum",
+    size = "small",
+    srcs = ["test_curriculum.py"],
+    deps = [
+        "//nsound_forge:app",
+        "//nsound_forge:curriculum",
+        "//nsound_forge:srs",
+        "@nsound_forge_pypi//pytest",
+    ],
+)
+
+py_test(
+    name = "test_frontend",
+    size = "small",
+    srcs = ["test_frontend.py"],
+    deps = [
+        "//nsound_forge:app",
+        "//nsound_forge:terminology",
+        "@nsound_forge_pypi//pytest",
+    ],
+)

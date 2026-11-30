@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - 'release/**'
+  pull_request:
+    branches:
+      - main
+      - 'release/**'
+  workflow_dispatch:
+
+jobs:
+  bazel:
+    name: ${{ matrix.os_label }} / bazel
+    runs-on: ${{ matrix.runner }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os_label: linux
+            runner: ubuntu-latest
+            cache_key: linux-gcc
+          - os_label: macos
+            runner: macos-latest
+            cache_key: macos-clang
+          - os_label: windows
+            runner: windows-latest
+            cache_key: windows-msvc
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Install Linux OpenMP runtime
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get -y install libomp-dev
+
+      - name: Setup Bazel
+        uses: bazel-contrib/setup-bazel@0.19.1
+        with:
+          bazelisk-cache: true
+          disk-cache: ${{ matrix.cache_key }}
+          repository-cache: true
+
+      - name: Build all targets
+        run: bazel build //...
+
+      - name: Run unit tests
+        run: bazel test //...

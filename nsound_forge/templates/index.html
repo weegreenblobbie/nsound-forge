@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NsoundForge — Music Theory, Sight-Reading &amp; Ear Training</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="https://cdn.jsdelivr.net/npm/vexflow@5.0.0/build/cjs/vexflow.js" defer></script>
+  <script src="{{ url_for('static', filename='notation.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='piano.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">&#9835;</span>
+        <div>
+          <h1 class="brand-title">NsoundForge</h1>
+          <p class="brand-sub">Sound Before Symbol &middot; Powered by Nsound</p>
+        </div>
+      </div>
+
+      <div class="topbar-status">
+        <div id="header-goal-pill" class="stat-pill" title="Today's progress toward your daily streak goal">
+          <span class="stat-pill-label">Today</span>
+          <strong id="header-today">0/20</strong>
+        </div>
+        <div class="stat-pill" title="Consecutive days meeting your daily goal">
+          <span class="stat-pill-label">Streak</span>
+          <strong id="header-streak">0d</strong>
+        </div>
+        <div class="stat-pill" title="Completed reviews">
+          <span class="stat-pill-label">Reviews</span>
+          <strong id="header-reviews">0</strong>
+        </div>
+        <div class="midi-bar">
+          <span id="midi-indicator" class="midi-dot midi-off" aria-hidden="true"></span>
+          <span id="midi-status" class="midi-status-text">MIDI: Checking...</span>
+          <select id="midi-device-select" class="midi-select" aria-label="MIDI input device" hidden></select>
+        </div>
+      </div>
+    </div>
+
+    <nav class="nav-tabs" role="tablist" aria-label="NsoundForge views">
+      <button class="nav-tab active" data-view="practice" role="tab" aria-selected="true">Daily Practice</button>
+      <button class="nav-tab" data-view="benchmark" role="tab" aria-selected="false">60s Benchmark</button>
+      <button class="nav-tab" data-view="skills" role="tab" aria-selected="false">Skill Tree</button>
+      <button class="nav-tab" data-view="stats" role="tab" aria-selected="false">Stats</button>
+    </nav>
+  </header>
+
+  <main class="main-container">
+    <!-- Daily Practice View -->
+    <section id="view-practice" class="view-panel active" role="tabpanel">
+      <div class="toolbar">
+        <div class="track-filters" role="group" aria-label="Track filter">
+          <button class="filter-chip active" data-track="">All (Interleaved)</button>
+          <button class="filter-chip" data-track="sight">Sight-Reading</button>
+          <button class="filter-chip" data-track="ear">Ear Training</button>
+          <button class="filter-chip" data-track="rhythm">Rhythm</button>
+          <button class="filter-chip" data-track="harmony">Harmony</button>
+        </div>
+        <div class="queue-meta">
+          <span id="queue-due">Due: 0</span>
+          <span class="sep">&middot;</span>
+          <span id="queue-unseen">New: 0</span>
+        </div>
+      </div>
+
+      <article class="exercise-card">
+        <div class="exercise-header">
+          <div class="exercise-badges">
+            <span id="badge-tier" class="badge badge-tier">Tier 1</span>
+            <span id="badge-track" class="badge badge-track">Sight</span>
+            <span id="badge-mode" class="badge badge-mode">Visual &rarr; MIDI</span>
+          </div>
+          <label class="toggle-label" title="Automatically play prompt audio when an exercise loads">
+            <input type="checkbox" id="autoplay-toggle" checked>
+            <span>Auto-play audio</span>
+          </label>
+        </div>
+
+        <h2 id="exercise-prompt" class="exercise-prompt">Loading exercise...</h2>
+
+        <div class="audio-controls">
+          <button id="btn-play-audio" class="btn btn-primary" type="button">
+            &#9654; Play Audio <kbd>Space</kbd>
+          </button>
+          <span id="audio-hint" class="audio-hint" aria-live="polite"></span>
+        </div>
+
+        <div id="notation-wrapper" class="notation-wrapper">
+          <div id="notation-container" class="notation-container" aria-label="Musical notation staff"></div>
+          <div id="notation-hidden-mask" class="notation-mask" hidden>
+            <span class="mask-icon" aria-hidden="true">&#127911;</span>
+            <p>Listen first &mdash; staff notation reveals after you answer.</p>
+          </div>
+          <div id="sequence-progress" class="sequence-progress" hidden></div>
+        </div>
+
+        <div id="feedback-banner" class="feedback-banner" hidden aria-live="polite">
+          <div class="feedback-content">
+            <strong id="feedback-title"></strong>
+            <span id="feedback-detail"></span>
+          </div>
+          <button id="btn-next" class="btn btn-accent" type="button">
+            Next <kbd>Enter</kbd>
+          </button>
+        </div>
+
+        <!-- Multiple Choice Input (for audio_mc) -->
+        <div id="mc-container" class="mc-grid" hidden></div>
+
+        <!-- On-screen 2-Octave Piano (fallback + visual feedback for MIDI modes) -->
+        <div id="piano-section" class="piano-section" hidden>
+          <div class="piano-toolbar">
+            <span id="piano-instruction" class="piano-instruction">
+              Play on your USB MIDI keyboard or tap the keys below.
+            </span>
+            <div class="piano-controls">
+              <button id="btn-octave-down" class="btn btn-ghost btn-sm" type="button" title="Shift keyboard down one octave">Oct &minus;</button>
+              <span id="piano-range-label" class="piano-range-label">C4 &ndash; C6</span>
+              <button id="btn-octave-up" class="btn btn-ghost btn-sm" type="button" title="Shift keyboard up one octave">Oct +</button>
+            </div>
+          </div>
+          <div id="piano-container" class="piano-container"></div>
+        </div>
+      </article>
+    </section>
+
+    <!-- 60s Benchmark View -->
+    <section id="view-benchmark" class="view-panel" role="tabpanel" hidden>
+      <!-- Setup Screen -->
+      <div id="bench-setup" class="exercise-card">
+        <div class="bench-setup-header">
+          <div>
+            <h2 class="bench-title">60-Second Fluency Benchmark</h2>
+            <p class="muted">
+              No hints, no retries &mdash; answer as quickly and accurately as you can for 60 seconds.
+              Reach <strong>&ge; 20 correct responses per minute</strong> and <strong>&ge; 90% accuracy</strong> to unlock the next tier.
+            </p>
+          </div>
+        </div>
+
+        <div class="bench-form-grid">
+          <label class="field-group">
+            <span class="field-label">Track</span>
+            <select id="bench-track-select" class="field-select">
+              <option value="sight">Sight-Reading &amp; MIDI</option>
+              <option value="ear">Ear Training &amp; Audiation</option>
+              <option value="rhythm">Rhythm &amp; Meter</option>
+              <option value="harmony">Harmony &amp; Writing</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span class="field-label">Tier</span>
+            <select id="bench-tier-select" class="field-select">
+              <option value="1">Tier 1 &mdash; Foundations</option>
+              <option value="2">Tier 2 &mdash; Diatonic Core</option>
+              <option value="3">Tier 3 &mdash; Tonal Fluency</option>
+              <option value="4">Tier 4 &mdash; Chromatic &amp; Modal</option>
+              <option value="5">Tier 5 &mdash; Extended &amp; Complex</option>
+              <option value="6">Tier 6 &mdash; Post-Tonal &amp; Mastery</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="bench-actions">
+          <button id="btn-bench-start" class="btn btn-primary" type="button">
+            &#9201; Start 60-Second Benchmark
+          </button>
+          <span id="bench-setup-error" class="error-text" role="alert"></span>
+        </div>
+      </div>
+
+      <!-- Active 60s Run -->
+      <article id="bench-active" class="exercise-card" hidden>
+        <div class="bench-hud">
+          <div class="bench-timer-box">
+            <span class="hud-label">Time Left</span>
+            <strong id="bench-timer" class="bench-timer">60.0s</strong>
+          </div>
+          <div class="bench-metrics">
+            <div class="hud-metric">
+              <span class="hud-label">Correct / Min</span>
+              <strong id="bench-crpm">0</strong>
+            </div>
+            <div class="hud-metric hud-correct">
+              <span class="hud-label">Correct</span>
+              <strong id="bench-correct">0</strong>
+            </div>
+            <div class="hud-metric hud-wrong">
+              <span class="hud-label">Wrong</span>
+              <strong id="bench-wrong">0</strong>
+            </div>
+            <div class="hud-metric">
+              <span class="hud-label">Accuracy</span>
+              <strong id="bench-accuracy">100%</strong>
+            </div>
+          </div>
+          <button id="btn-bench-abort" class="btn btn-ghost btn-sm" type="button">Stop</button>
+        </div>
+
+        <div id="bench-flash" class="bench-flash" aria-live="polite"></div>
+
+        <h2 id="bench-prompt" class="exercise-prompt">Get ready...</h2>
+
+        <div class="audio-controls">
+          <button id="btn-bench-play" class="btn btn-primary btn-sm" type="button">
+            &#9654; Replay Audio <kbd>Space</kbd>
+          </button>
+          <span class="audio-hint">No-hint rapid-fire mode: each response advances immediately.</span>
+        </div>
+
+        <div class="notation-wrapper">
+          <div id="bench-notation-container" class="notation-container" aria-label="Benchmark staff notation"></div>
+          <div id="bench-notation-mask" class="notation-mask" hidden>
+            <span class="mask-icon" aria-hidden="true">&#127911;</span>
+            <p>Audio-only benchmark prompt &mdash; listen and respond!</p>
+          </div>
+        </div>
+
+        <div id="bench-mc-container" class="mc-grid" hidden></div>
+
+        <div id="bench-piano-section" class="piano-section" hidden>
+          <div class="piano-toolbar">
+            <span id="bench-piano-instruction" class="piano-instruction">
+              Respond on MIDI or tap keys below.
+            </span>
+            <div class="piano-controls">
+              <button id="btn-bench-oct-down" class="btn btn-ghost btn-sm" type="button">Oct &minus;</button>
+              <span id="bench-piano-range" class="piano-range-label">C4 &ndash; C6</span>
+              <button id="btn-bench-oct-up" class="btn btn-ghost btn-sm" type="button">Oct +</button>
+            </div>
+          </div>
+          <div id="bench-piano-container" class="piano-container"></div>
+        </div>
+      </article>
+
+      <!-- Results Screen -->
+      <div id="bench-results" class="exercise-card" hidden>
+        <div id="bench-result-banner" class="feedback-banner">
+          <div class="feedback-content">
+            <strong id="bench-result-title">Benchmark Complete</strong>
+            <span id="bench-result-subtitle"></span>
+          </div>
+        </div>
+
+        <div class="stats-cards bench-result-cards">
+          <div class="stat-card">
+            <span class="stat-card-label">Correct / Min</span>
+            <strong id="bench-final-crpm" class="stat-card-value">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-card-label">Accuracy</span>
+            <strong id="bench-final-acc" class="stat-card-value">0%</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-card-label">Correct / Wrong</span>
+            <strong id="bench-final-counts" class="stat-card-value">0 / 0</strong>
+          </div>
+        </div>
+
+        <div class="bench-actions">
+          <button id="btn-bench-again" class="btn btn-primary" type="button">Run Another Benchmark</button>
+          <button id="btn-bench-to-stats" class="btn btn-ghost" type="button">View Stats &amp; Trend Chart</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Skill Tree View -->
+    <section id="view-skills" class="view-panel" role="tabpanel" hidden>
+      <div class="section-header">
+        <h2>Skill Tree (6 Tiers &times; 4 Tracks)</h2>
+        <p class="muted">Tier 1 is unlocked and active. Pass a 60-second benchmark to unlock the next tier per track.</p>
+      </div>
+      <div id="skills-grid" class="skills-grid"></div>
+    </section>
+
+    <!-- Stats View -->
+    <section id="view-stats" class="view-panel" role="tabpanel" hidden>
+      <div class="section-header">
+        <h2>Practice Statistics &amp; Activity</h2>
+        <p class="muted">Track your daily streak goal, weekly/monthly exercise volume, 60-second benchmark speed trends, and weakest items.</p>
+      </div>
+
+      <div class="stats-cards">
+        <div class="stat-card">
+          <span class="stat-card-label">Daily Streak</span>
+          <strong id="stat-streak" class="stat-card-value">0 days</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-card-label">Today's Goal</span>
+          <strong id="stat-today" class="stat-card-value">0 / 20</strong>
+          <div class="skill-bar-track">
+            <div id="stat-today-bar" class="skill-bar-fill" style="width: 0%"></div>
+          </div>
+        </div>
+        <div class="stat-card">
+          <span class="stat-card-label">Total Reviews</span>
+          <strong id="stat-total" class="stat-card-value">0</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-card-label">Overall Accuracy</span>
+          <strong id="stat-accuracy" class="stat-card-value">0%</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-card-label">Currently Due</span>
+          <strong id="stat-due" class="stat-card-value">0</strong>
+        </div>
+      </div>
+
+      <!-- Daily Goal Preference Card -->
+      <div class="dashboard-card">
+        <div class="card-header-row">
+          <div>
+            <h3>Daily Streak Goal</h3>
+            <p class="muted">Set how many exercises count as a complete daily session toward your streak.</p>
+          </div>
+          <form id="daily-goal-form" class="goal-form">
+            <div class="goal-presets" role="group" aria-label="Quick goal presets">
+              <button type="button" class="btn btn-ghost btn-sm goal-preset" data-goal="10">10</button>
+              <button type="button" class="btn btn-ghost btn-sm goal-preset" data-goal="20">20</button>
+              <button type="button" class="btn btn-ghost btn-sm goal-preset" data-goal="30">30</button>
+              <button type="button" class="btn btn-ghost btn-sm goal-preset" data-goal="50">50</button>
+            </div>
+            <input id="input-daily-goal" class="goal-input" type="number" min="1" max="500" value="20" aria-label="Daily exercise goal">
+            <button type="submit" class="btn btn-primary btn-sm">Save</button>
+            <span id="goal-save-status" class="audio-hint" aria-live="polite"></span>
+          </form>
+        </div>
+      </div>
+
+      <!-- Weekly & Monthly Activity Tracker -->
+      <div class="dashboard-card">
+        <div class="card-header-row">
+          <div>
+            <h3>Activity Tracker</h3>
+            <p class="muted">Green bars reached your daily goal; dashed line shows your target.</p>
+          </div>
+          <div class="window-toggle" role="group" aria-label="Activity window">
+            <button type="button" class="window-btn active" data-window="weekly">Weekly (7d)</button>
+            <button type="button" class="window-btn" data-window="monthly">Monthly (30d)</button>
+          </div>
+        </div>
+
+        <div id="activity-summary-row" class="mini-summary-row"></div>
+        <div id="activity-chart" class="chart-box" aria-label="Daily exercise activity bar chart"></div>
+      </div>
+
+      <!-- Benchmark Speed Trend Chart -->
+      <div class="dashboard-card">
+        <div class="card-header-row">
+          <div>
+            <h3>60-Second Benchmark Speed Trend</h3>
+            <p class="muted">Correct responses per minute over time (dashed line = unlock target).</p>
+          </div>
+          <select id="crpm-track-filter" class="field-select field-select-sm" aria-label="Filter benchmark chart by track">
+            <option value="">All Tracks</option>
+            <option value="sight">Sight-Reading</option>
+            <option value="ear">Ear Training</option>
+            <option value="rhythm">Rhythm &amp; Meter</option>
+            <option value="harmony">Harmony &amp; Writing</option>
+          </select>
+        </div>
+        <div id="crpm-chart" class="chart-box" aria-label="Benchmark correct responses per minute trend chart"></div>
+      </div>
+
+      <div class="weakest-card">
+        <h3>Weakest Items</h3>
+        <div id="weakest-list" class="weakest-list">
+          <p class="muted">Complete a few reviews to see your weakest items ranked here.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,12 @@
+# Bazel output links.  The folder is shared between the Linux container and
+# Windows, so each Bazel must skip the links the other one made.
+bazel-bin
+bazel-nsound-forge
+bazel-out
+bazel-testlogs
+bazel-workspace
+
+# Local agent configs and runtime data directory.
+agy-cfg
+claude-cfg
+data
