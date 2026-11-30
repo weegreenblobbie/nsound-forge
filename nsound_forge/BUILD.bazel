@@ -1,0 +1,79 @@
+"""NsoundForge application targets."""
+
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
+
+package(default_visibility = ["//visibility:public"])
+
+py_library(
+    name = "init",
+    srcs = ["__init__.py"],
+)
+
+py_library(
+    name = "audio_engine",
+    srcs = ["audio_engine.py"],
+    deps = [
+        ":init",
+        "@nsound//src/python:Nsound",
+    ],
+)
+
+py_library(
+    name = "srs",
+    srcs = ["srs.py"],
+    deps = [
+        ":init",
+    ],
+)
+
+py_library(
+    name = "db",
+    srcs = ["db.py"],
+    deps = [
+        ":init",
+        ":srs",
+    ],
+)
+
+py_library(
+    name = "curriculum",
+    srcs = ["curriculum.py"],
+    deps = [
+        ":init",
+    ],
+)
+
+py_library(
+    name = "terminology",
+    srcs = ["terminology.py"],
+    data = ["terminology.yaml"],
+    deps = [
+        ":init",
+    ],
+)
+
+py_library(
+    name = "app",
+    srcs = ["main.py"],
+    data = glob([
+        "templates/**",
+        "static/**",
+    ]),
+    deps = [
+        ":audio_engine",
+        ":curriculum",
+        ":db",
+        ":srs",
+        ":terminology",
+        "@nsound_forge_pypi//flask",
+    ],
+)
+
+py_binary(
+    name = "server",
+    srcs = ["main.py"],
+    main = "main.py",
+    deps = [
+        ":app",
+    ],
+)

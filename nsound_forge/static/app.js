@@ -1,0 +1,1970 @@
+/**
+ * NsoundForge client application: session loop, Web MIDI, audio playback, and UI views.
+ */
+(function () {
+  "use strict";
+
+  const CHORD_WINDOW_MS = 150;
+
+  const TRACK_LABELS = {
+    sight: "Sight-Reading",
+    ear: "Ear Training",
+    rhythm: "Rhythm & Meter",
+    harmony: "Harmony & Writing",
+  };
+
+  const MODE_LABELS = {
+    visual_midi: "Visual \u2192 MIDI",
+    audio_midi: "Audio \u2192 MIDI",
+    audio_mc: "Audio \u2192 Multiple Choice",
+  };
+
+  const state = {
+    activeView: "practice",
+    trackFilter: "",
+    currentItem: null,
+    currentSrs: null,
+    submitted: false,
+    completed: false,
+    promptStartedAt: 0,
+    stepIndex: 0,
+    playedSequence: [],
+    heldNotes: new Set(),
+    pointerNotes: new Set(),
+    lastNotationStatus: "pending",
+    lastPlayedMidi: [],
+    chordBuffer: new Set(),
+    chordTimer: null,
+    midiAccess: null,
+    activeMidiInput: null,
+    piano: null,
+    promptAudio: new Audio(),
+    audioCtx: null,
+    noteBuffers: new Map(),
+    noteFetches: new Map(),
+    terminologyMap: new Map(),
+    terminologyRegex: null,
+    lastStats: null,
+    activityWindow: "weekly",
+    crpmTrackFilter: "",
+    bench: {
+      running: false,
+      tier: 1,
+      track: "sight",
+      durationMs: 60000,
+      startedAt: 0,
+      endsAt: 0,
+      timerId: null,
+      pool: [],
+      index: 0,
+      currentItem: null,
+      stepIndex: 0,
+      correct: 0,
+      wrong: 0,
+      chordBuffer: new Set(),
+      chordTimer: null,
+      piano: null,
+    },
+  };
+
+  const dom = {};
+
+  function cacheDom() {
+    dom.headerGoalPill = document.getElementById("header-goal-pill");
+    dom.headerToday = document.getElementById("header-today");
+    dom.headerStreak = document.getElementById("header-streak");
+    dom.headerReviews = document.getElementById("header-reviews");
+    dom.midiIndicator = document.getElementById("midi-indicator");
+    dom.midiStatus = document.getElementById("midi-status");
+    dom.midiSelect = document.getElementById("midi-device-select");
+
+    dom.navTabs = Array.from(document.querySelectorAll(".nav-tab"));
+    dom.viewPanels = {
+      practice: document.getElementById("view-practice"),
+      benchmark: document.getElementById("view-benchmark"),
+      skills: document.getElementById("view-skills"),
+      stats: document.getElementById("view-stats"),
+    };
+
+    dom.filterChips = Array.from(document.querySelectorAll(".filter-chip"));
+    dom.queueDue = document.getElementById("queue-due");
+    dom.queueUnseen = document.getElementById("queue-unseen");
+
+    dom.badgeTier = document.getElementById("badge-tier");
+    dom.badgeTrack = document.getElementById("badge-track");
+    dom.badgeMode = document.getElementById("badge-mode");
+    dom.autoplayToggle = document.getElementById("autoplay-toggle");
+    dom.exercisePrompt = document.getElementById("exercise-prompt");
+
+    dom.btnPlayAudio = document.getElementById("btn-play-audio");
+    dom.audioHint = document.getElementById("audio-hint");
+
+    dom.notationContainer = document.getElementById("notation-container");
+    dom.notationMask = document.getElementById("notation-hidden-mask");
+    dom.sequenceProgress = document.getElementById("sequence-progress");
+
+    dom.feedbackBanner = document.getElementById("feedback-banner");
+    dom.feedbackTitle = document.getElementById("feedback-title");
+    dom.feedbackDetail = document.getElementById("feedback-detail");
+    dom.btnNext = document.getElementById("btn-next");
+
+    dom.mcContainer = document.getElementById("mc-container");
+    dom.pianoSection = document.getElementById("piano-section");
+    dom.pianoInstruction = document.getElementById("piano-instruction");
+    dom.pianoContainer = document.getElementById("piano-container");
+    dom.pianoRangeLabel = document.getElementById("piano-range-label");
+    dom.btnOctaveDown = document.getElementById("btn-octave-down");
+    dom.btnOctaveUp = document.getElementById("btn-octave-up");
+
+    dom.skillsGrid = document.getElementById("skills-grid");
+    dom.statStreak = document.getElementById("stat-streak");
+    dom.statToday = document.getElementById("stat-today");
+    dom.statTodayBar = document.getElementById("stat-today-bar");
+    dom.statTotal = document.getElementById("stat-total");
+    dom.statAccuracy = document.getElementById("stat-accuracy");
+    dom.statDue = document.getElementById("stat-due");
+    dom.weakestList = document.getElementById("weakest-list");
+
+    dom.dailyGoalForm = document.getElementById("daily-goal-form");
+    dom.inputDailyGoal = document.getElementById("input-daily-goal");
+    dom.goalSaveStatus = document.getElementById("goal-save-status");
+    dom.goalPresets = Array.from(document.querySelectorAll(".goal-preset"));
+
+    dom.windowBtns = Array.from(document.querySelectorAll(".window-btn"));
+    dom.activitySummaryRow = document.getElementById("activity-summary-row");
+    dom.activityChart = document.getElementById("activity-chart");
+    dom.crpmTrackFilter = document.getElementById("crpm-track-filter");
+    dom.crpmChart = document.getElementById("crpm-chart");
+
+    dom.benchSetup = document.getElementById("bench-setup");
+    dom.benchActive = document.getElementById("bench-active");
+    dom.benchResults = document.getElementById("bench-results");
+    dom.benchTrackSelect = document.getElementById("bench-track-select");
+    dom.benchTierSelect = document.getElementById("bench-tier-select");
+    dom.btnBenchStart = document.getElementById("btn-bench-start");
+    dom.benchSetupError = document.getElementById("bench-setup-error");
+    dom.benchTimer = document.getElementById("bench-timer");
+    dom.benchCrpm = document.getElementById("bench-crpm");
+    dom.benchCorrect = document.getElementById("bench-correct");
+    dom.benchWrong = document.getElementById("bench-wrong");
+    dom.benchAccuracy = document.getElementById("bench-accuracy");
+    dom.btnBenchAbort = document.getElementById("btn-bench-abort");
+    dom.benchFlash = document.getElementById("bench-flash");
+    dom.benchPrompt = document.getElementById("bench-prompt");
+    dom.btnBenchPlay = document.getElementById("btn-bench-play");
+    dom.benchNotationContainer = document.getElementById("bench-notation-container");
+    dom.benchNotationMask = document.getElementById("bench-notation-mask");
+    dom.benchMcContainer = document.getElementById("bench-mc-container");
+    dom.benchPianoSection = document.getElementById("bench-piano-section");
+    dom.benchPianoInstruction = document.getElementById("bench-piano-instruction");
+    dom.benchPianoContainer = document.getElementById("bench-piano-container");
+    dom.benchPianoRange = document.getElementById("bench-piano-range");
+    dom.btnBenchOctDown = document.getElementById("btn-bench-oct-down");
+    dom.btnBenchOctUp = document.getElementById("btn-bench-oct-up");
+    dom.benchResultBanner = document.getElementById("bench-result-banner");
+    dom.benchResultTitle = document.getElementById("bench-result-title");
+    dom.benchResultSubtitle = document.getElementById("bench-result-subtitle");
+    dom.benchFinalCrpm = document.getElementById("bench-final-crpm");
+    dom.benchFinalAcc = document.getElementById("bench-final-acc");
+    dom.benchFinalCounts = document.getElementById("bench-final-counts");
+    dom.btnBenchAgain = document.getElementById("btn-bench-again");
+    dom.btnBenchToStats = document.getElementById("btn-bench-to-stats");
+  }
+
+  /* ---- Navigation ---- */
+
+  function switchView(viewName) {
+    if (state.bench.running && viewName !== "benchmark") {
+      abortBenchmark();
+    }
+    state.activeView = viewName;
+    dom.navTabs.forEach((tab) => {
+      const isSelected = tab.dataset.view === viewName;
+      tab.classList.toggle("active", isSelected);
+      tab.setAttribute("aria-selected", String(isSelected));
+    });
+    Object.entries(dom.viewPanels).forEach(([name, panel]) => {
+      panel.hidden = name !== viewName;
+    });
+    if (viewName === "skills" || viewName === "stats") {
+      fetchStats();
+    }
+  }
+
+  /* ---- Audio Playback ---- */
+
+  function playCurrentAudio() {
+    if (!state.currentItem || !state.currentItem.payload.audio_url) return;
+    const url = state.currentItem.payload.audio_url;
+    dom.audioHint.textContent = "Playing...";
+    state.promptAudio.pause();
+    state.promptAudio.currentTime = 0;
+    state.promptAudio.src = url;
+    state.promptAudio
+      .play()
+      .then(() => {
+        dom.audioHint.textContent = "";
+      })
+      .catch(() => {
+        dom.audioHint.textContent = "Click Play Audio to hear prompt.";
+      });
+  }
+
+  function getAudioContext() {
+    if (!state.audioCtx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        state.audioCtx = new AudioCtx();
+      }
+    }
+    if (state.audioCtx && state.audioCtx.state === "suspended") {
+      state.audioCtx.resume().catch(() => {});
+    }
+    return state.audioCtx;
+  }
+
+  function unlockAudioContext() {
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === "running" && dom.audioHint) {
+      if (dom.audioHint.textContent.includes("unlock MIDI audio")) {
+        dom.audioHint.textContent = "";
+      }
+    }
+  }
+
+  function playDecodedBuffer(ctx, buffer) {
+    if (ctx.state === "suspended") {
+      const requestedAt = performance.now();
+      if (dom.audioHint) {
+        dom.audioHint.textContent = "Click anywhere once to unlock MIDI audio.";
+      }
+      ctx
+        .resume()
+        .then(() => {
+          if (dom.audioHint && dom.audioHint.textContent.includes("unlock MIDI audio")) {
+            dom.audioHint.textContent = "";
+          }
+          if (performance.now() - requestedAt < 500) {
+            const src = ctx.createBufferSource();
+            src.buffer = buffer;
+            src.connect(ctx.destination);
+            src.start(0);
+          }
+        })
+        .catch(() => {});
+      return;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    src.start(0);
+  }
+
+  function playNoteSound(midi) {
+    const ctx = getAudioContext();
+    if (!ctx) {
+      const fallback = new Audio(`/api/audio?type=note&notes=${midi}&duration=0.6`);
+      fallback.play().catch(() => {});
+      return;
+    }
+
+    const cached = state.noteBuffers.get(midi);
+    if (cached) {
+      playDecodedBuffer(ctx, cached);
+      return;
+    }
+
+    let pending = state.noteFetches.get(midi);
+    if (!pending) {
+      pending = fetch(`/api/audio?type=note&notes=${midi}&duration=0.6`)
+        .then((resp) => {
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          return resp.arrayBuffer();
+        })
+        .then((arrayBuf) => ctx.decodeAudioData(arrayBuf))
+        .then((decoded) => {
+          state.noteBuffers.set(midi, decoded);
+          state.noteFetches.delete(midi);
+          return decoded;
+        })
+        .catch(() => {
+          state.noteFetches.delete(midi);
+          return null;
+        });
+      state.noteFetches.set(midi, pending);
+    }
+
+    pending.then((decoded) => {
+      if (decoded) {
+        playDecodedBuffer(ctx, decoded);
+      }
+    });
+  }
+
+  /* ---- Web MIDI ---- */
+
+  function initWebMidi() {
+    if (!navigator.requestMIDIAccess) {
+      dom.midiIndicator.className = "midi-dot midi-off";
+      dom.midiStatus.textContent = "MIDI: Unavailable (using piano)";
+      return;
+    }
+
+    navigator
+      .requestMIDIAccess()
+      .then((access) => {
+        state.midiAccess = access;
+        access.onstatechange = refreshMidiDevices;
+        refreshMidiDevices();
+      })
+      .catch(() => {
+        dom.midiIndicator.className = "midi-dot midi-off";
+        dom.midiStatus.textContent = "MIDI: Permission denied";
+      });
+  }
+
+  function refreshMidiDevices() {
+    if (!state.midiAccess) return;
+    const inputs = Array.from(state.midiAccess.inputs.values());
+    const previousId = state.activeMidiInput ? state.activeMidiInput.id : null;
+
+    dom.midiSelect.innerHTML = "";
+    if (inputs.length === 0) {
+      detachMidiInput();
+      dom.midiIndicator.className = "midi-dot midi-off";
+      dom.midiStatus.textContent = "MIDI: No device";
+      dom.midiSelect.hidden = true;
+      return;
+    }
+
+    inputs.forEach((input) => {
+      const opt = document.createElement("option");
+      opt.value = input.id;
+      opt.textContent = input.name || "USB MIDI Input";
+      dom.midiSelect.appendChild(opt);
+    });
+
+    const chosen = inputs.find((i) => i.id === previousId) || inputs[0];
+    dom.midiSelect.value = chosen.id;
+    dom.midiSelect.hidden = false;
+    attachMidiInput(chosen);
+  }
+
+  function detachMidiInput() {
+    if (state.activeMidiInput) {
+      state.activeMidiInput.onmidimessage = null;
+      state.activeMidiInput = null;
+    }
+    state.heldNotes.clear();
+  }
+
+  function attachMidiInput(input) {
+    detachMidiInput();
+    state.activeMidiInput = input;
+    input.onmidimessage = handleMidiMessage;
+    dom.midiIndicator.className = "midi-dot midi-on";
+    dom.midiStatus.textContent = "MIDI:";
+  }
+
+  function handleMidiMessage(event) {
+    const [status, data1, data2 = 0] = event.data;
+    const command = status & 0xf0;
+    const isNoteOn = command === 0x90 && data2 > 0;
+    const isNoteOff = command === 0x80 || (command === 0x90 && data2 === 0);
+
+    if (isNoteOn) {
+      state.heldNotes.add(data1);
+      playNoteSound(data1);
+      if (state.activeView === "benchmark" && state.bench.running) {
+        if (state.bench.piano) {
+          state.bench.piano.ensureNotesVisible([data1]);
+          state.bench.piano.highlightHeld(state.heldNotes);
+        }
+        handleBenchmarkNoteInput(data1, "midi");
+        return;
+      }
+      if (state.piano) {
+        state.piano.ensureNotesVisible([data1]);
+        state.piano.highlightHeld(state.heldNotes);
+      }
+      handleNoteInput(data1, "midi");
+      refreshLiveNotation();
+    } else if (isNoteOff) {
+      state.heldNotes.delete(data1);
+      if (state.activeView === "benchmark" && state.bench.running) {
+        if (state.bench.piano) state.bench.piano.highlightHeld(state.heldNotes);
+        return;
+      }
+      if (state.piano) state.piano.highlightHeld(state.heldNotes);
+      checkHeldChordMatch();
+      refreshLiveNotation();
+    }
+  }
+
+  /* ---- Exercise Rendering & Evaluation ---- */
+
+  function shouldHideNotationBeforeAnswer(item) {
+    if (item.exercise_type === "audio_midi") return true;
+    if (item.exercise_type === "audio_mc") {
+      return item.track === "ear" || item.track === "rhythm";
+    }
+    return false;
+  }
+
+  function isChordExercise(item) {
+    return (
+      (item.exercise_type === "visual_midi" || item.exercise_type === "audio_midi") &&
+      item.payload.notes.length > 1 &&
+      !item.payload.sequential
+    );
+  }
+
+  function isSequentialExercise(item) {
+    return (
+      (item.exercise_type === "visual_midi" || item.exercise_type === "audio_midi") &&
+      item.payload.notes.length > 1 &&
+      Boolean(item.payload.sequential)
+    );
+  }
+
+  const SEQUENTIAL_NOTATION_CATEGORIES = new Set([
+    "stepwise_interval",
+    "major_scale",
+    "contour",
+    "scale_degree",
+    "note_value",
+    "meter",
+    "scale_spelling",
+    "step_vs_skip",
+  ]);
+
+  function notationDurationForItem(item) {
+    if (item.payload.category === "note_value") {
+      const count = (item.payload.notes || []).length;
+      if (count === 4) return "q";
+      if (count === 2) return "h";
+      if (count === 1) return "w";
+    }
+    if (item.payload.category === "meter") {
+      return "q";
+    }
+    return null;
+  }
+
+  function getLiveHeldMidi() {
+    const combined = new Set([...state.heldNotes, ...state.pointerNotes]);
+    return Array.from(combined).sort((a, b) => a - b);
+  }
+
+  function refreshLiveNotation() {
+    if (!state.currentItem || state.activeView !== "practice") return;
+    if (!state.submitted && !state.completed && shouldHideNotationBeforeAnswer(state.currentItem)) {
+      return;
+    }
+    renderNotation(state.lastNotationStatus, state.lastPlayedMidi);
+  }
+
+  function renderNotation(status, playedMidi) {
+    const item = state.currentItem;
+    if (!item) return;
+
+    state.lastNotationStatus = status;
+    state.lastPlayedMidi = playedMidi ? playedMidi.slice() : [];
+
+    const hidden =
+      !state.submitted && !state.completed && shouldHideNotationBeforeAnswer(item);
+    dom.notationMask.hidden = !hidden;
+    dom.notationContainer.hidden = hidden;
+
+    if (hidden) {
+      dom.notationContainer.innerHTML = "";
+    } else if (window.NsoundNotation) {
+      const renderSequential =
+        Boolean(item.payload.sequential) ||
+        SEQUENTIAL_NOTATION_CATEGORIES.has(item.payload.category);
+      window.NsoundNotation.renderExercise(dom.notationContainer, {
+        clef: item.payload.clef || "treble",
+        keySignature: item.payload.key || "C",
+        timeSignature: item.payload.meter || null,
+        targetVexNotes: item.payload.vex_notes || [],
+        targetMidi: item.payload.notes || [],
+        sequential: renderSequential,
+        stepMode: isSequentialExercise(item),
+        noteDuration: notationDurationForItem(item),
+        stepIndex: state.stepIndex,
+        status,
+        playedMidi: state.lastPlayedMidi,
+        liveMidi: getLiveHeldMidi(),
+      });
+    }
+
+    renderSequenceDots(status);
+  }
+
+  function renderSequenceDots(status) {
+    const item = state.currentItem;
+    if (!item || !isSequentialExercise(item)) {
+      dom.sequenceProgress.hidden = true;
+      dom.sequenceProgress.innerHTML = "";
+      return;
+    }
+
+    dom.sequenceProgress.hidden = false;
+    dom.sequenceProgress.innerHTML = "";
+    item.payload.notes.forEach((_, idx) => {
+      const dot = document.createElement("span");
+      dot.className = "seq-dot";
+      if (status === "correct" || idx < state.stepIndex) {
+        dot.classList.add("done");
+      } else if (status === "wrong" && idx === state.stepIndex) {
+        dot.classList.add("wrong");
+      } else if (status === "pending" && idx === state.stepIndex) {
+        dot.classList.add("current");
+      }
+      dom.sequenceProgress.appendChild(dot);
+    });
+  }
+
+  function renderMultipleChoice(item) {
+    dom.mcContainer.innerHTML = "";
+    if (item.exercise_type !== "audio_mc") {
+      dom.mcContainer.hidden = true;
+      return;
+    }
+
+    dom.mcContainer.hidden = false;
+    (item.payload.choices || []).forEach((choice, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mc-btn";
+      btn.dataset.choice = choice;
+
+      const keyBadge = document.createElement("span");
+      keyBadge.className = "mc-key";
+      keyBadge.textContent = String(idx + 1);
+
+      const textSpan = document.createElement("span");
+      textSpan.textContent = choice;
+
+      btn.appendChild(keyBadge);
+      btn.appendChild(textSpan);
+      btn.addEventListener("click", () => evaluateMultipleChoice(choice));
+      dom.mcContainer.appendChild(btn);
+    });
+  }
+
+  function renderPianoForItem(item) {
+    const isMidiMode =
+      item.exercise_type === "visual_midi" || item.exercise_type === "audio_midi";
+    dom.pianoSection.hidden = !isMidiMode;
+    if (!isMidiMode || !state.piano) return;
+
+    state.piano.clearFeedback();
+    state.piano.ensureNotesVisible(item.payload.notes || [60]);
+
+    if (isChordExercise(item)) {
+      dom.pianoInstruction.textContent =
+        `Play all ${item.payload.notes.length} notes together on MIDI, or tap ${item.payload.notes.length} keys on the piano.`;
+    } else if (isSequentialExercise(item)) {
+      dom.pianoInstruction.textContent =
+        `Play the ${item.payload.notes.length} notes in order (MIDI or on-screen piano).`;
+    } else {
+      dom.pianoInstruction.textContent =
+        "Play the target note on your USB MIDI keyboard or tap the on-screen piano.";
+    }
+  }
+
+  function clearChordTimer() {
+    if (state.chordTimer !== null) {
+      clearTimeout(state.chordTimer);
+      state.chordTimer = null;
+    }
+  }
+
+  function arraysEqual(a, b) {
+    return a.length === b.length && a.every((val, idx) => val === b[idx]);
+  }
+
+  function checkHeldChordMatch() {
+    const item = state.currentItem;
+    if (!item || state.completed || state.activeView !== "practice") return;
+    if (!isChordExercise(item)) return;
+
+    const expected = item.payload.notes.slice().sort((a, b) => a - b);
+    const held = Array.from(state.heldNotes).sort((a, b) => a - b);
+    if (arraysEqual(expected, held)) {
+      clearChordTimer();
+      state.chordBuffer.clear();
+      completeExercise(true, { notes: held }, held);
+    }
+  }
+
+  function handleNoteInput(midi, source) {
+    if (source === "pointer") {
+      playNoteSound(midi);
+    }
+
+    const item = state.currentItem;
+    if (!item || state.completed || state.activeView !== "practice") return;
+    if (item.exercise_type !== "visual_midi" && item.exercise_type !== "audio_midi") {
+      return;
+    }
+
+    const expected = item.payload.notes || [];
+    if (expected.length === 0) return;
+
+    // 1. Single-note prompt: evaluate immediately on noteOn; allow retry if wrong.
+    if (expected.length === 1) {
+      if (midi === expected[0]) {
+        completeExercise(true, { notes: [midi] }, [midi]);
+      } else {
+        handleWrongMidiAttempt({ notes: [midi] }, [midi], [expected[0]]);
+      }
+      return;
+    }
+
+    // 2. Sequential prompt (2nds/3rds, scales): step forward on match, allow retry on miss.
+    if (isSequentialExercise(item)) {
+      const expectedNote = expected[state.stepIndex];
+      if (midi === expectedNote) {
+        state.playedSequence.push(midi);
+        state.stepIndex += 1;
+        if (state.stepIndex >= expected.length) {
+          completeExercise(true, { notes: state.playedSequence.slice() }, state.playedSequence);
+        } else {
+          if (state.piano) state.piano.clearFeedback();
+          renderNotation("pending", []);
+        }
+      } else {
+        handleWrongMidiAttempt(
+          { notes: state.playedSequence.concat([midi]) },
+          [midi],
+          [expectedNote]
+        );
+      }
+      return;
+    }
+
+    // 3. Chord prompt: 150ms arrival window for MIDI, or tap-to-collect for touch/mouse.
+    if (source === "pointer") {
+      if (state.chordBuffer.has(midi)) {
+        state.chordBuffer.delete(midi);
+      } else {
+        state.chordBuffer.add(midi);
+      }
+      if (state.piano) state.piano.highlightSelected(state.chordBuffer);
+      if (state.chordBuffer.size >= expected.length) {
+        evaluateChordBuffer();
+      }
+      return;
+    }
+
+    // Check immediately if the currently held MIDI keys match the target chord
+    // (lets a player adjust a single finger after a mistake without releasing everything).
+    const sortedExpected = expected.slice().sort((a, b) => a - b);
+    const sortedHeld = Array.from(state.heldNotes).sort((a, b) => a - b);
+    if (arraysEqual(sortedExpected, sortedHeld)) {
+      clearChordTimer();
+      state.chordBuffer.clear();
+      completeExercise(true, { notes: sortedHeld }, sortedHeld);
+      return;
+    }
+
+    // MIDI chord input: use 150ms arrival window or evaluate once expected count is reached.
+    state.chordBuffer.add(midi);
+    if (state.chordBuffer.size >= expected.length) {
+      clearChordTimer();
+      evaluateChordBuffer();
+      return;
+    }
+    if (state.chordTimer === null) {
+      state.chordTimer = setTimeout(() => {
+        state.chordTimer = null;
+        if (!state.completed && state.chordBuffer.size > 0) {
+          evaluateChordBuffer();
+        }
+      }, CHORD_WINDOW_MS);
+    }
+  }
+
+  function evaluateChordBuffer() {
+    const item = state.currentItem;
+    if (!item || state.completed) return;
+    const expected = item.payload.notes.slice().sort((a, b) => a - b);
+    const played = Array.from(state.chordBuffer).sort((a, b) => a - b);
+    state.chordBuffer.clear();
+
+    if (arraysEqual(expected, played)) {
+      completeExercise(true, { notes: played }, played);
+    } else {
+      handleWrongMidiAttempt({ notes: played }, played, expected);
+    }
+  }
+
+  function evaluateMultipleChoice(selectedChoice) {
+    const item = state.currentItem;
+    if (!item || state.completed) return;
+
+    const answer = item.payload.answer;
+    const correct = selectedChoice === answer;
+
+    Array.from(dom.mcContainer.querySelectorAll(".mc-btn")).forEach((btn) => {
+      btn.disabled = true;
+      if (btn.dataset.choice === answer) {
+        btn.classList.add("correct");
+      } else if (btn.dataset.choice === selectedChoice && !correct) {
+        btn.classList.add("wrong");
+      }
+    });
+
+    completeExercise(correct, { choice: selectedChoice }, []);
+  }
+
+  async function submitReviewOnce(correct, responseMs, userInput) {
+    if (state.submitted || !state.currentItem) return;
+    state.submitted = true;
+    const itemId = state.currentItem.id;
+
+    try {
+      const resp = await fetch("/api/session/answer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          item_id: itemId,
+          correct,
+          response_ms: responseMs,
+          user_input: userInput,
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data.stats) {
+          applyStatsToUi(data.stats);
+        }
+      }
+    } catch {
+      // Keep UI responsive even on transient network errors.
+    }
+  }
+
+  function handleWrongMidiAttempt(userInput, playedMidi, expectedMidi) {
+    const item = state.currentItem;
+    if (!item || state.completed) return;
+    clearChordTimer();
+
+    const responseMs = Math.max(0, Math.round(performance.now() - state.promptStartedAt));
+    const wasFirstSubmission = !state.submitted;
+    submitReviewOnce(false, responseMs, userInput);
+
+    renderNotation("wrong", playedMidi);
+    if (state.piano && !dom.pianoSection.hidden) {
+      state.piano.setFeedback({
+        expected: expectedMidi,
+        played: playedMidi,
+        correct: false,
+      });
+    }
+
+    dom.feedbackBanner.hidden = false;
+    dom.feedbackBanner.className = "feedback-banner wrong";
+    dom.feedbackTitle.textContent = "Wrong (counted) \u2014 try playing the correct key(s) to continue";
+
+    const playedNames =
+      playedMidi.length > 0 && window.NsoundNotation
+        ? ` | Played: ${playedMidi.map((m) => window.NsoundNotation.midiToLabel(m, false)).join(", ")}`
+        : "";
+    const timingSuffix = wasFirstSubmission ? ` (${responseMs} ms)` : "";
+    dom.feedbackDetail.textContent =
+      `Target: ${item.payload.label}${playedNames}${timingSuffix}`;
+  }
+
+  function completeExercise(correct, userInput, playedMidi) {
+    if (state.completed || !state.currentItem) return;
+    state.completed = true;
+    clearChordTimer();
+
+    const item = state.currentItem;
+    const responseMs = Math.max(0, Math.round(performance.now() - state.promptStartedAt));
+    const hadPriorMistake = state.submitted;
+    submitReviewOnce(correct, responseMs, userInput);
+
+    renderNotation(correct ? "correct" : "wrong", playedMidi);
+    if (state.piano) {
+      const targetNotes = item.payload.notes || [];
+      if (dom.pianoSection.hidden) {
+        dom.pianoSection.hidden = false;
+        dom.pianoInstruction.textContent =
+          "Staff notes highlighted below — play along on MIDI or tap keys to hear them.";
+      }
+      state.piano.ensureNotesVisible(targetNotes);
+      state.piano.setFeedback({
+        expected: targetNotes,
+        played: playedMidi,
+        correct,
+      });
+    }
+
+    dom.feedbackBanner.hidden = false;
+    dom.feedbackBanner.className = `feedback-banner ${correct ? "correct" : "wrong"}`;
+    if (correct && hadPriorMistake) {
+      dom.feedbackTitle.textContent =
+        "Corrected! (Counted as a miss for spaced repetition)";
+    } else if (correct) {
+      dom.feedbackTitle.textContent = "Correct!";
+    } else {
+      dom.feedbackTitle.textContent = "Not quite \u2014 review the notation";
+    }
+
+    const playedNames =
+      playedMidi.length > 0 && window.NsoundNotation
+        ? ` | Played: ${playedMidi.map((m) => window.NsoundNotation.midiToLabel(m, false)).join(", ")}`
+        : "";
+    dom.feedbackDetail.textContent =
+      `Answer: ${item.payload.label}${playedNames} (${responseMs} ms)`;
+  }
+
+  /* ---- Terminology Links & Hover Popups ---- */
+
+  function escapeRegex(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  async function fetchTerminology() {
+    try {
+      const resp = await fetch("/api/terminology");
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const map = new Map();
+      const phrases = [];
+
+      (data.terms || []).forEach((entry) => {
+        if (!entry || !entry.url || !entry.url.startsWith("https://")) return;
+        const allNames = [entry.term, ...(entry.aliases || [])].filter(Boolean);
+        allNames.forEach((phrase) => {
+          const key = phrase.toLowerCase();
+          if (!map.has(key)) {
+            map.set(key, entry);
+            phrases.push(phrase);
+          }
+        });
+      });
+
+      phrases.sort((a, b) => b.length - a.length);
+      state.terminologyMap = map;
+      state.terminologyRegex =
+        phrases.length > 0
+          ? new RegExp(`\\b(${phrases.map(escapeRegex).join("|")})\\b`, "gi")
+          : null;
+
+      if (state.currentItem && dom.exercisePrompt) {
+        renderPromptWithTerms(dom.exercisePrompt, state.currentItem.payload.prompt);
+      }
+    } catch {
+      // Fall back to plain prompt text if terminology fails to load.
+    }
+  }
+
+  function renderPromptWithTerms(element, text) {
+    element.innerHTML = "";
+    if (!text) return;
+    if (!state.terminologyRegex) {
+      element.textContent = text;
+      return;
+    }
+
+    state.terminologyRegex.lastIndex = 0;
+    let cursor = 0;
+    let match;
+
+    while ((match = state.terminologyRegex.exec(text)) !== null) {
+      const start = match.index;
+      const matchedText = match[0];
+      const entry = state.terminologyMap.get(matchedText.toLowerCase());
+      if (!entry) continue;
+
+      if (start > cursor) {
+        element.appendChild(document.createTextNode(text.slice(cursor, start)));
+      }
+
+      const link = document.createElement("a");
+      link.className = "term-link";
+      link.href = entry.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+
+      const labelSpan = document.createElement("span");
+      labelSpan.className = "term-text";
+      labelSpan.textContent = matchedText;
+      link.appendChild(labelSpan);
+
+      if (entry.summary) {
+        const popover = document.createElement("span");
+        popover.className = "term-popover";
+        popover.setAttribute("role", "tooltip");
+
+        const body = document.createElement("span");
+        body.className = "term-popover-body";
+        body.textContent = entry.summary;
+        popover.appendChild(body);
+
+        const foot = document.createElement("span");
+        foot.className = "term-popover-foot";
+        foot.textContent = "Wikipedia \u2197";
+        popover.appendChild(foot);
+
+        link.appendChild(popover);
+      }
+
+      element.appendChild(link);
+      cursor = start + matchedText.length;
+    }
+
+    if (cursor < text.length) {
+      element.appendChild(document.createTextNode(text.slice(cursor)));
+    }
+  }
+
+  /* ---- API Integration ---- */
+
+  async function loadNextExercise() {
+    clearChordTimer();
+    state.submitted = false;
+    state.completed = false;
+    state.stepIndex = 0;
+    state.playedSequence = [];
+    state.lastNotationStatus = "pending";
+    state.lastPlayedMidi = [];
+    state.chordBuffer.clear();
+    dom.feedbackBanner.hidden = true;
+    dom.audioHint.textContent = "";
+
+    const url = state.trackFilter
+      ? `/api/session/next?track=${encodeURIComponent(state.trackFilter)}`
+      : "/api/session/next";
+
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) {
+        dom.exercisePrompt.textContent = "Could not load exercise.";
+        return;
+      }
+      const data = await resp.json();
+      state.currentItem = data.item;
+      state.currentSrs = data.srs;
+      state.promptStartedAt = performance.now();
+
+      dom.queueDue.textContent = `Due: ${data.queue.due_count}`;
+      dom.queueUnseen.textContent = `New: ${data.queue.unseen_count}`;
+
+      dom.badgeTier.textContent = `Tier ${data.item.tier}`;
+      dom.badgeTrack.textContent = TRACK_LABELS[data.item.track] || data.item.track;
+      dom.badgeMode.textContent =
+        MODE_LABELS[data.item.exercise_type] || data.item.exercise_type;
+      renderPromptWithTerms(dom.exercisePrompt, data.item.payload.prompt);
+
+      renderNotation("pending", []);
+      renderMultipleChoice(data.item);
+      renderPianoForItem(data.item);
+
+      const shouldAutoPlay =
+        dom.autoplayToggle.checked &&
+        (data.item.exercise_type === "audio_midi" ||
+          data.item.exercise_type === "audio_mc");
+      if (shouldAutoPlay) {
+        playCurrentAudio();
+      }
+    } catch {
+      dom.exercisePrompt.textContent = "Network error while loading exercise.";
+    }
+  }
+
+  async function fetchStats() {
+    try {
+      const resp = await fetch("/api/stats");
+      if (!resp.ok) return;
+      const stats = await resp.json();
+      applyStatsToUi(stats);
+    } catch {
+      // Ignore transient errors.
+    }
+  }
+
+  function applyStatsToUi(stats) {
+    state.lastStats = stats;
+    const goal = stats.daily_goal || 20;
+    const todayCount = stats.today_reviews || 0;
+    const goalPct = Math.min(100, Math.round((todayCount / goal) * 100));
+
+    if (dom.headerToday) {
+      dom.headerToday.textContent = `${todayCount}/${goal}`;
+    }
+    if (dom.headerGoalPill) {
+      dom.headerGoalPill.classList.toggle("goal-met", Boolean(stats.daily_goal_met));
+    }
+    dom.headerStreak.textContent = `${stats.daily_streak}d`;
+    dom.headerReviews.textContent = String(stats.total_reviews);
+
+    dom.statStreak.textContent = `${stats.daily_streak} days`;
+    if (dom.statToday) {
+      dom.statToday.textContent = `${todayCount} / ${goal}`;
+    }
+    if (dom.statTodayBar) {
+      dom.statTodayBar.style.width = `${goalPct}%`;
+    }
+    if (dom.inputDailyGoal && document.activeElement !== dom.inputDailyGoal) {
+      dom.inputDailyGoal.value = String(goal);
+    }
+    dom.statTotal.textContent = String(stats.total_reviews);
+    dom.statAccuracy.textContent = `${Math.round((stats.accuracy || 0) * 100)}%`;
+    dom.statDue.textContent = String(stats.due_count || 0);
+
+    renderActivityChart(stats);
+    renderCrpmChart(stats);
+
+    // Render Skill Tree track cards
+    dom.skillsGrid.innerHTML = "";
+    const unlocked = stats.unlocked_tiers || {};
+    const progress = stats.track_progress || {};
+    Object.entries(TRACK_LABELS).forEach(([trackKey, trackTitle]) => {
+      const info = progress[trackKey] || {
+        total_items: 0,
+        seen_items: 0,
+        due_items: 0,
+        mastered_items: 0,
+      };
+      const pct = info.total_items
+        ? Math.round((info.seen_items / info.total_items) * 100)
+        : 0;
+
+      const card = document.createElement("div");
+      card.className = "skill-card";
+
+      const title = document.createElement("h3");
+      title.textContent = trackTitle;
+
+      const badge = document.createElement("span");
+      badge.className = "badge badge-tier";
+      badge.textContent = `Unlocked: Tier ${unlocked[trackKey] || 1} / 6`;
+
+      const summary = document.createElement("p");
+      summary.className = "muted";
+      summary.textContent =
+        `Seen ${info.seen_items}/${info.total_items} \u00b7 Mastered ${info.mastered_items} \u00b7 Due ${info.due_items}`;
+
+      const barTrack = document.createElement("div");
+      barTrack.className = "skill-bar-track";
+      const barFill = document.createElement("div");
+      barFill.className = "skill-bar-fill";
+      barFill.style.width = `${pct}%`;
+      barTrack.appendChild(barFill);
+
+      card.appendChild(title);
+      card.appendChild(badge);
+      card.appendChild(summary);
+      card.appendChild(barTrack);
+      dom.skillsGrid.appendChild(card);
+    });
+
+    // Render Weakest Items list
+    dom.weakestList.innerHTML = "";
+    const weakest = stats.weakest_items || [];
+    if (weakest.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent =
+        "Complete a few reviews to see your weakest items ranked here.";
+      dom.weakestList.appendChild(empty);
+      return;
+    }
+    weakest.forEach((entry) => {
+      const row = document.createElement("div");
+      row.className = "weakest-row";
+
+      const left = document.createElement("strong");
+      left.textContent = `${entry.label} (${TRACK_LABELS[entry.track] || entry.track})`;
+
+      const right = document.createElement("span");
+      right.textContent =
+        `${Math.round(entry.accuracy * 100)}% acc \u00b7 ${entry.lapses} lapses \u00b7 ${entry.avg_response_ms} ms`;
+
+      row.appendChild(left);
+      row.appendChild(right);
+      dom.weakestList.appendChild(row);
+    });
+  }
+
+  /* ---- Daily Goal Settings & SVG Charts ---- */
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  function svgEl(tag, attrs = {}, text = null) {
+    const el = document.createElementNS(SVG_NS, tag);
+    Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
+    if (text !== null) el.textContent = text;
+    return el;
+  }
+
+  async function saveDailyGoal(goalVal) {
+    const parsed = Number.parseInt(String(goalVal), 10);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 500) {
+      dom.goalSaveStatus.textContent = "Enter a number from 1 to 500.";
+      return;
+    }
+    dom.goalSaveStatus.textContent = "Saving...";
+    try {
+      const resp = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ daily_goal: parsed }),
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        dom.goalSaveStatus.textContent = err.error || "Could not save goal.";
+        return;
+      }
+      const data = await resp.json();
+      dom.goalSaveStatus.textContent = `Saved (${data.daily_goal}/day)`;
+      if (data.stats) applyStatsToUi(data.stats);
+    } catch {
+      dom.goalSaveStatus.textContent = "Network error.";
+    }
+  }
+
+  function renderActivityChart(stats) {
+    if (!dom.activityChart || !dom.activitySummaryRow) return;
+    const bucket =
+      state.activityWindow === "monthly"
+        ? stats.monthly_activity
+        : stats.weekly_activity;
+    if (!bucket || !bucket.days) return;
+
+    const { days, summary } = bucket;
+    const goal = summary.daily_goal || stats.daily_goal || 20;
+
+    dom.activitySummaryRow.innerHTML = "";
+    const pills = [
+      ["Exercises", String(summary.reviews)],
+      ["Accuracy", `${Math.round((summary.accuracy || 0) * 100)}%`],
+      ["Goal Days Hit", `${summary.days_met_goal} / ${days.length}`],
+      ["Active Days", `${summary.active_days} / ${days.length}`],
+    ];
+    pills.forEach(([label, value]) => {
+      const box = document.createElement("div");
+      box.className = "mini-stat";
+      const lbl = document.createElement("span");
+      lbl.className = "mini-stat-label";
+      lbl.textContent = label;
+      const val = document.createElement("strong");
+      val.className = "mini-stat-val";
+      val.textContent = value;
+      box.appendChild(lbl);
+      box.appendChild(val);
+      dom.activitySummaryRow.appendChild(box);
+    });
+
+    dom.activityChart.innerHTML = "";
+    const width = 640;
+    const height = 190;
+    const padL = 36;
+    const padR = 16;
+    const padT = 18;
+    const padB = 30;
+    const plotW = width - padL - padR;
+    const plotH = height - padT - padB;
+
+    const maxCount = Math.max(goal, ...days.map((d) => d.reviews), 5);
+    const yMax = Math.ceil(maxCount * 1.15);
+    const yFor = (val) => padT + plotH - (val / yMax) * plotH;
+
+    const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}` });
+
+    // Baseline axis
+    svg.appendChild(
+      svgEl("line", {
+        x1: padL,
+        y1: padT + plotH,
+        x2: width - padR,
+        y2: padT + plotH,
+        stroke: "#cbd5e1",
+        "stroke-width": 1,
+      })
+    );
+
+    // Goal line
+    const goalY = yFor(goal);
+    svg.appendChild(
+      svgEl("line", {
+        x1: padL,
+        y1: goalY,
+        x2: width - padR,
+        y2: goalY,
+        stroke: "#16a34a",
+        "stroke-width": 1.5,
+        "stroke-dasharray": "5 4",
+      })
+    );
+    svg.appendChild(
+      svgEl(
+        "text",
+        {
+          x: padL - 6,
+          y: goalY + 4,
+          "text-anchor": "end",
+          fill: "#15803d",
+          "font-size": 10,
+          "font-weight": 700,
+        },
+        String(goal)
+      )
+    );
+
+    const slotW = plotW / days.length;
+    const barW = Math.max(6, Math.min(34, slotW * 0.65));
+
+    days.forEach((d, idx) => {
+      const cx = padL + idx * slotW + slotW / 2;
+      const barH = d.reviews > 0 ? Math.max(3, (d.reviews / yMax) * plotH) : 2;
+      const y = padT + plotH - barH;
+      const fill = d.reviews === 0 ? "#e2e8f0" : d.goal_met ? "#16a34a" : "#3b82f6";
+
+      const rect = svgEl("rect", {
+        x: cx - barW / 2,
+        y,
+        width: barW,
+        height: barH,
+        rx: 3,
+        fill,
+      });
+      rect.appendChild(
+        svgEl(
+          "title",
+          {},
+          `${d.date} (${d.weekday}): ${d.reviews} exercises (${Math.round(d.accuracy * 100)}% acc)`
+        )
+      );
+      svg.appendChild(rect);
+
+      if (days.length <= 7 && d.reviews > 0) {
+        svg.appendChild(
+          svgEl(
+            "text",
+            {
+              x: cx,
+              y: y - 4,
+              "text-anchor": "middle",
+              fill: "#334155",
+              "font-size": 10,
+              "font-weight": 700,
+            },
+            String(d.reviews)
+          )
+        );
+      }
+
+      const showTick =
+        days.length <= 7 || idx === 0 || idx === days.length - 1 || idx % 5 === 0;
+      if (showTick) {
+        const tickLabel = days.length <= 7 ? d.weekday : d.date.slice(5);
+        svg.appendChild(
+          svgEl(
+            "text",
+            {
+              x: cx,
+              y: height - 8,
+              "text-anchor": "middle",
+              fill: "#64748b",
+              "font-size": 10,
+            },
+            tickLabel
+          )
+        );
+      }
+    });
+
+    dom.activityChart.appendChild(svg);
+  }
+
+  function renderCrpmChart(stats) {
+    if (!dom.crpmChart) return;
+    dom.crpmChart.innerHTML = "";
+
+    const allRuns = stats.benchmarks || [];
+    const runs = state.crpmTrackFilter
+      ? allRuns.filter((b) => b.track === state.crpmTrackFilter)
+      : allRuns;
+
+    if (runs.length === 0) {
+      const msg = document.createElement("p");
+      msg.className = "muted";
+      msg.textContent =
+        "No 60-second benchmark runs recorded yet. Complete one in the 60s Benchmark tab to see your speed trend.";
+      dom.crpmChart.appendChild(msg);
+      return;
+    }
+
+    const targetCrpm =
+      (stats.benchmark_targets && stats.benchmark_targets.target_crpm) || 20;
+    const targetAcc =
+      (stats.benchmark_targets && stats.benchmark_targets.target_accuracy) || 0.9;
+
+    const width = 640;
+    const height = 195;
+    const padL = 40;
+    const padR = 20;
+    const padT = 18;
+    const padB = 30;
+    const plotW = width - padL - padR;
+    const plotH = height - padT - padB;
+
+    const maxCrpm = Math.max(targetCrpm, ...runs.map((r) => r.correct_count), 10);
+    const yMax = Math.ceil(maxCrpm * 1.18);
+    const yFor = (val) => padT + plotH - (val / yMax) * plotH;
+    const xFor = (idx) =>
+      runs.length === 1 ? padL + plotW / 2 : padL + (idx / (runs.length - 1)) * plotW;
+
+    const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}` });
+
+    svg.appendChild(
+      svgEl("line", {
+        x1: padL,
+        y1: padT + plotH,
+        x2: width - padR,
+        y2: padT + plotH,
+        stroke: "#cbd5e1",
+        "stroke-width": 1,
+      })
+    );
+
+    const targetY = yFor(targetCrpm);
+    svg.appendChild(
+      svgEl("line", {
+        x1: padL,
+        y1: targetY,
+        x2: width - padR,
+        y2: targetY,
+        stroke: "#0f766e",
+        "stroke-width": 1.5,
+        "stroke-dasharray": "5 4",
+      })
+    );
+    svg.appendChild(
+      svgEl(
+        "text",
+        {
+          x: padL - 6,
+          y: targetY + 4,
+          "text-anchor": "end",
+          fill: "#0f766e",
+          "font-size": 10,
+          "font-weight": 700,
+        },
+        String(targetCrpm)
+      )
+    );
+
+    if (runs.length > 1) {
+      const points = runs
+        .map((r, idx) => `${xFor(idx)},${yFor(r.correct_count)}`)
+        .join(" ");
+      svg.appendChild(
+        svgEl("polyline", {
+          points,
+          fill: "none",
+          stroke: "#2563eb",
+          "stroke-width": 2.5,
+          "stroke-linejoin": "round",
+        })
+      );
+    }
+
+    runs.forEach((r, idx) => {
+      const cx = xFor(idx);
+      const cy = yFor(r.correct_count);
+      const passed = r.correct_count >= targetCrpm && r.accuracy >= targetAcc;
+      const dot = svgEl("circle", {
+        cx,
+        cy,
+        r: 5,
+        fill: passed ? "#16a34a" : "#2563eb",
+        stroke: "#ffffff",
+        "stroke-width": 2,
+      });
+      const dateStr = (r.completed_at || "").slice(0, 10);
+      dot.appendChild(
+        svgEl(
+          "title",
+          {},
+          `${dateStr} | Tier ${r.tier} ${TRACK_LABELS[r.track] || r.track}: ${r.correct_count} correct/min (${Math.round(r.accuracy * 100)}% acc)`
+        )
+      );
+      svg.appendChild(dot);
+
+      svg.appendChild(
+        svgEl(
+          "text",
+          {
+            x: cx,
+            y: cy - 9,
+            "text-anchor": "middle",
+            fill: "#1e293b",
+            "font-size": 10,
+            "font-weight": 700,
+          },
+          String(r.correct_count)
+        )
+      );
+
+      const showX =
+        runs.length <= 8 || idx === 0 || idx === runs.length - 1 || idx % Math.ceil(runs.length / 6) === 0;
+      if (showX) {
+        svg.appendChild(
+          svgEl(
+            "text",
+            {
+              x: cx,
+              y: height - 8,
+              "text-anchor": "middle",
+              fill: "#64748b",
+              "font-size": 10,
+            },
+            dateStr.slice(5) || `#${idx + 1}`
+          )
+        );
+      }
+    });
+
+    dom.crpmChart.appendChild(svg);
+  }
+
+  /* ---- 60-Second Fluency Benchmark Runner ---- */
+
+  function clearBenchTimers() {
+    if (state.bench.timerId !== null) {
+      clearInterval(state.bench.timerId);
+      state.bench.timerId = null;
+    }
+    if (state.bench.chordTimer !== null) {
+      clearTimeout(state.bench.chordTimer);
+      state.bench.chordTimer = null;
+    }
+  }
+
+  function shuffleInPlace(arr) {
+    for (let i = arr.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+  }
+
+  function playBenchmarkAudio() {
+    const item = state.bench.currentItem;
+    if (!item || !item.payload.audio_url) return;
+    state.promptAudio.pause();
+    state.promptAudio.currentTime = 0;
+    state.promptAudio.src = item.payload.audio_url;
+    state.promptAudio.play().catch(() => {});
+  }
+
+  function updateBenchmarkHud() {
+    const now = performance.now();
+    const remainingMs = Math.max(0, state.bench.endsAt - now);
+    const elapsedMin = Math.max(1 / 60, (now - state.bench.startedAt) / 60000);
+    const total = state.bench.correct + state.bench.wrong;
+    const acc = total > 0 ? Math.round((state.bench.correct / total) * 100) : 100;
+    const liveCrpm =
+      state.bench.correct === 0 ? 0 : Math.round(state.bench.correct / elapsedMin);
+
+    dom.benchTimer.textContent = `${(remainingMs / 1000).toFixed(1)}s`;
+    dom.benchTimer.classList.toggle("urgent", remainingMs <= 10000);
+    dom.benchCrpm.textContent = String(liveCrpm);
+    dom.benchCorrect.textContent = String(state.bench.correct);
+    dom.benchWrong.textContent = String(state.bench.wrong);
+    dom.benchAccuracy.textContent = `${acc}%`;
+
+    if (remainingMs <= 0 && state.bench.running) {
+      finishBenchmark();
+    }
+  }
+
+  async function startBenchmark() {
+    dom.benchSetupError.textContent = "";
+    const tier = Number.parseInt(dom.benchTierSelect.value, 10);
+    const track = dom.benchTrackSelect.value;
+
+    try {
+      const resp = await fetch("/api/benchmark/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tier, track }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        dom.benchSetupError.textContent =
+          data.error || "Could not start benchmark.";
+        return;
+      }
+
+      clearBenchTimers();
+      state.bench.running = true;
+      state.bench.tier = data.tier;
+      state.bench.track = data.track;
+      state.bench.durationMs = (data.duration_s || 60) * 1000;
+      state.bench.pool = data.items || [];
+      state.bench.index = 0;
+      state.bench.correct = 0;
+      state.bench.wrong = 0;
+      state.bench.stepIndex = 0;
+      state.bench.chordBuffer.clear();
+      state.bench.startedAt = performance.now();
+      state.bench.endsAt = state.bench.startedAt + state.bench.durationMs;
+
+      dom.benchSetup.hidden = true;
+      dom.benchResults.hidden = true;
+      dom.benchActive.hidden = false;
+      dom.benchFlash.textContent = "";
+      dom.benchFlash.className = "bench-flash";
+
+      updateBenchmarkHud();
+      state.bench.timerId = setInterval(updateBenchmarkHud, 100);
+      loadBenchmarkItem();
+    } catch {
+      dom.benchSetupError.textContent = "Network error starting benchmark.";
+    }
+  }
+
+  function loadBenchmarkItem() {
+    if (!state.bench.running || state.bench.pool.length === 0) return;
+    if (state.bench.index >= state.bench.pool.length) {
+      shuffleInPlace(state.bench.pool);
+      state.bench.index = 0;
+    }
+
+    const item = state.bench.pool[state.bench.index];
+    state.bench.index += 1;
+    state.bench.currentItem = item;
+    state.bench.stepIndex = 0;
+    state.bench.chordBuffer.clear();
+    if (state.bench.chordTimer !== null) {
+      clearTimeout(state.bench.chordTimer);
+      state.bench.chordTimer = null;
+    }
+
+    renderPromptWithTerms(dom.benchPrompt, item.payload.prompt);
+
+    const hideNotation = shouldHideNotationBeforeAnswer(item);
+    dom.benchNotationMask.hidden = !hideNotation;
+    dom.benchNotationContainer.hidden = hideNotation;
+    if (hideNotation) {
+      dom.benchNotationContainer.innerHTML = "";
+    } else if (window.NsoundNotation) {
+      const renderSequential =
+        Boolean(item.payload.sequential) ||
+        SEQUENTIAL_NOTATION_CATEGORIES.has(item.payload.category);
+      window.NsoundNotation.renderExercise(dom.benchNotationContainer, {
+        clef: item.payload.clef || "treble",
+        keySignature: item.payload.key || "C",
+        timeSignature: item.payload.meter || null,
+        targetVexNotes: item.payload.vex_notes || [],
+        targetMidi: item.payload.notes || [],
+        sequential: renderSequential,
+        stepMode: isSequentialExercise(item),
+        noteDuration: notationDurationForItem(item),
+        stepIndex: 0,
+        status: "pending",
+        playedMidi: [],
+        liveMidi: [],
+      });
+    }
+
+    // Multiple choice vs MIDI/piano
+    dom.benchMcContainer.innerHTML = "";
+    if (item.exercise_type === "audio_mc") {
+      dom.benchMcContainer.hidden = false;
+      dom.benchPianoSection.hidden = true;
+      (item.payload.choices || []).forEach((choice, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "mc-btn";
+        const keyBadge = document.createElement("span");
+        keyBadge.className = "mc-key";
+        keyBadge.textContent = String(idx + 1);
+        const textSpan = document.createElement("span");
+        textSpan.textContent = choice;
+        btn.appendChild(keyBadge);
+        btn.appendChild(textSpan);
+        btn.addEventListener("click", () => {
+          if (!state.bench.running) return;
+          recordBenchmarkResult(choice === item.payload.answer);
+        });
+        dom.benchMcContainer.appendChild(btn);
+      });
+    } else {
+      dom.benchMcContainer.hidden = true;
+      dom.benchPianoSection.hidden = false;
+      if (state.bench.piano) {
+        state.bench.piano.clearFeedback();
+        state.bench.piano.ensureNotesVisible(item.payload.notes || [60]);
+      }
+      if (isChordExercise(item)) {
+        dom.benchPianoInstruction.textContent =
+          `Play ${item.payload.notes.length}-note chord (no hints).`;
+      } else if (isSequentialExercise(item)) {
+        dom.benchPianoInstruction.textContent =
+          `Play all ${item.payload.notes.length} notes in order (no hints).`;
+      } else {
+        dom.benchPianoInstruction.textContent = "Play the note (no hints).";
+      }
+    }
+
+    if (item.exercise_type === "audio_midi" || item.exercise_type === "audio_mc") {
+      playBenchmarkAudio();
+    }
+  }
+
+  function recordBenchmarkResult(correct) {
+    if (!state.bench.running) return;
+    if (correct) {
+      state.bench.correct += 1;
+      dom.benchFlash.textContent = "\u2713 Correct (+1)";
+      dom.benchFlash.className = "bench-flash correct";
+    } else {
+      state.bench.wrong += 1;
+      dom.benchFlash.textContent = "\u2717 Miss";
+      dom.benchFlash.className = "bench-flash wrong";
+    }
+    updateBenchmarkHud();
+    if (state.bench.running) {
+      loadBenchmarkItem();
+    }
+  }
+
+  function handleBenchmarkNoteInput(midi, source) {
+    if (source === "pointer") {
+      playNoteSound(midi);
+    }
+    const item = state.bench.currentItem;
+    if (!state.bench.running || !item) return;
+    if (item.exercise_type !== "visual_midi" && item.exercise_type !== "audio_midi") {
+      return;
+    }
+
+    const expected = item.payload.notes || [];
+    if (expected.length === 0) return;
+
+    if (expected.length === 1) {
+      recordBenchmarkResult(midi === expected[0]);
+      return;
+    }
+
+    if (isSequentialExercise(item)) {
+      if (midi === expected[state.bench.stepIndex]) {
+        state.bench.stepIndex += 1;
+        if (state.bench.stepIndex >= expected.length) {
+          recordBenchmarkResult(true);
+        } else if (window.NsoundNotation && !dom.benchNotationContainer.hidden) {
+          window.NsoundNotation.renderExercise(dom.benchNotationContainer, {
+            clef: item.payload.clef || "treble",
+            keySignature: item.payload.key || "C",
+            targetVexNotes: item.payload.vex_notes || [],
+            targetMidi: expected,
+            sequential: true,
+            stepMode: true,
+            stepIndex: state.bench.stepIndex,
+            status: "pending",
+          });
+        }
+      } else {
+        recordBenchmarkResult(false);
+      }
+      return;
+    }
+
+    // Chord prompt in benchmark
+    if (source === "pointer") {
+      if (state.bench.chordBuffer.has(midi)) {
+        state.bench.chordBuffer.delete(midi);
+      } else {
+        state.bench.chordBuffer.add(midi);
+      }
+      if (state.bench.piano) {
+        state.bench.piano.highlightSelected(state.bench.chordBuffer);
+      }
+      if (state.bench.chordBuffer.size >= expected.length) {
+        evaluateBenchmarkChord();
+      }
+      return;
+    }
+
+    state.bench.chordBuffer.add(midi);
+    if (state.bench.chordBuffer.size >= expected.length) {
+      if (state.bench.chordTimer !== null) {
+        clearTimeout(state.bench.chordTimer);
+        state.bench.chordTimer = null;
+      }
+      evaluateBenchmarkChord();
+      return;
+    }
+    if (state.bench.chordTimer === null) {
+      state.bench.chordTimer = setTimeout(() => {
+        state.bench.chordTimer = null;
+        if (state.bench.running && state.bench.chordBuffer.size > 0) {
+          evaluateBenchmarkChord();
+        }
+      }, CHORD_WINDOW_MS);
+    }
+  }
+
+  function evaluateBenchmarkChord() {
+    const item = state.bench.currentItem;
+    if (!state.bench.running || !item) return;
+    const expected = item.payload.notes.slice().sort((a, b) => a - b);
+    const played = Array.from(state.bench.chordBuffer).sort((a, b) => a - b);
+    state.bench.chordBuffer.clear();
+    recordBenchmarkResult(arraysEqual(expected, played));
+  }
+
+  function abortBenchmark() {
+    clearBenchTimers();
+    state.bench.running = false;
+    state.bench.currentItem = null;
+    state.promptAudio.pause();
+    dom.benchActive.hidden = true;
+    dom.benchResults.hidden = true;
+    dom.benchSetup.hidden = false;
+  }
+
+  async function finishBenchmark() {
+    clearBenchTimers();
+    state.bench.running = false;
+    state.promptAudio.pause();
+
+    const { tier, track, correct, wrong } = state.bench;
+    dom.benchActive.hidden = true;
+    dom.benchResults.hidden = false;
+
+    const total = correct + wrong;
+    const accPct = total > 0 ? Math.round((correct / total) * 100) : 0;
+    dom.benchFinalCrpm.textContent = String(correct);
+    dom.benchFinalAcc.textContent = `${accPct}%`;
+    dom.benchFinalCounts.textContent = `${correct} / ${wrong}`;
+
+    try {
+      const resp = await fetch("/api/benchmark/finish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tier,
+          track,
+          correct_count: correct,
+          wrong_count: wrong,
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        dom.benchResultBanner.className = `feedback-banner ${data.passed ? "correct" : "wrong"}`;
+        if (data.unlocked_next_tier) {
+          dom.benchResultTitle.textContent =
+            `Passed! Tier ${data.new_unlocked_tier} unlocked for ${TRACK_LABELS[track] || track}!`;
+          dom.benchResultSubtitle.textContent =
+            `Scored ${correct} correct/min at ${accPct}% accuracy (target: \u2265 ${data.target_crpm} correct/min & \u2265 ${Math.round(data.target_accuracy * 100)}%).`;
+        } else if (data.passed) {
+          dom.benchResultTitle.textContent = "Benchmark Passed!";
+          dom.benchResultSubtitle.textContent =
+            `Scored ${correct} correct/min at ${accPct}% accuracy.`;
+        } else {
+          dom.benchResultTitle.textContent = "Keep Practicing — Target Not Yet Met";
+          dom.benchResultSubtitle.textContent =
+            `Need \u2265 ${data.target_crpm} correct/min and \u2265 ${Math.round(data.target_accuracy * 100)}% accuracy to unlock the next tier.`;
+        }
+        if (data.stats) applyStatsToUi(data.stats);
+      }
+    } catch {
+      dom.benchResultBanner.className = "feedback-banner wrong";
+      dom.benchResultTitle.textContent = "Benchmark Finished (Could not save result)";
+      dom.benchResultSubtitle.textContent = "";
+    }
+  }
+
+  /* ---- Event Wiring ---- */
+
+  function wireEvents() {
+    document.addEventListener("pointerdown", unlockAudioContext, { passive: true });
+    document.addEventListener("keydown", unlockAudioContext, { passive: true });
+
+    dom.navTabs.forEach((tab) => {
+      tab.addEventListener("click", () => switchView(tab.dataset.view));
+    });
+
+    dom.filterChips.forEach((chip) => {
+      chip.addEventListener("click", () => {
+        state.trackFilter = chip.dataset.track || "";
+        dom.filterChips.forEach((c) => c.classList.toggle("active", c === chip));
+        loadNextExercise();
+      });
+    });
+
+    dom.btnPlayAudio.addEventListener("click", playCurrentAudio);
+    dom.btnNext.addEventListener("click", loadNextExercise);
+
+    dom.midiSelect.addEventListener("change", () => {
+      if (!state.midiAccess) return;
+      const chosen = state.midiAccess.inputs.get(dom.midiSelect.value);
+      if (chosen) attachMidiInput(chosen);
+    });
+
+    dom.btnOctaveDown.addEventListener("click", () => {
+      if (state.piano) state.piano.shiftOctave(-1);
+    });
+    dom.btnOctaveUp.addEventListener("click", () => {
+      if (state.piano) state.piano.shiftOctave(1);
+    });
+
+    // Daily goal preference & Stats controls
+    if (dom.dailyGoalForm) {
+      dom.dailyGoalForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        saveDailyGoal(dom.inputDailyGoal.value);
+      });
+    }
+    dom.goalPresets.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const val = btn.dataset.goal;
+        if (dom.inputDailyGoal) dom.inputDailyGoal.value = val;
+        saveDailyGoal(val);
+      });
+    });
+    dom.windowBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.activityWindow = btn.dataset.window || "weekly";
+        dom.windowBtns.forEach((b) => b.classList.toggle("active", b === btn));
+        if (state.lastStats) renderActivityChart(state.lastStats);
+      });
+    });
+    if (dom.crpmTrackFilter) {
+      dom.crpmTrackFilter.addEventListener("change", () => {
+        state.crpmTrackFilter = dom.crpmTrackFilter.value || "";
+        if (state.lastStats) renderCrpmChart(state.lastStats);
+      });
+    }
+
+    // 60s Benchmark controls
+    if (dom.btnBenchStart) {
+      dom.btnBenchStart.addEventListener("click", startBenchmark);
+    }
+    if (dom.btnBenchAbort) {
+      dom.btnBenchAbort.addEventListener("click", abortBenchmark);
+    }
+    if (dom.btnBenchPlay) {
+      dom.btnBenchPlay.addEventListener("click", playBenchmarkAudio);
+    }
+    if (dom.btnBenchOctDown) {
+      dom.btnBenchOctDown.addEventListener("click", () => {
+        if (state.bench.piano) state.bench.piano.shiftOctave(-1);
+      });
+    }
+    if (dom.btnBenchOctUp) {
+      dom.btnBenchOctUp.addEventListener("click", () => {
+        if (state.bench.piano) state.bench.piano.shiftOctave(1);
+      });
+    }
+    if (dom.btnBenchAgain) {
+      dom.btnBenchAgain.addEventListener("click", () => {
+        dom.benchResults.hidden = true;
+        dom.benchSetup.hidden = false;
+      });
+    }
+    if (dom.btnBenchToStats) {
+      dom.btnBenchToStats.addEventListener("click", () => switchView("stats"));
+    }
+
+    document.addEventListener("keydown", (event) => {
+      if (event.target && ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName)) {
+        return;
+      }
+
+      if (state.activeView === "benchmark" && state.bench.running) {
+        if (event.code === "Space") {
+          event.preventDefault();
+          playBenchmarkAudio();
+        } else if (
+          state.bench.currentItem &&
+          state.bench.currentItem.exercise_type === "audio_mc"
+        ) {
+          const idx = Number.parseInt(event.key, 10) - 1;
+          const choices = state.bench.currentItem.payload.choices || [];
+          if (idx >= 0 && idx < choices.length) {
+            recordBenchmarkResult(choices[idx] === state.bench.currentItem.payload.answer);
+          }
+        }
+        return;
+      }
+
+      if (state.activeView !== "practice") return;
+      if (event.code === "Space") {
+        event.preventDefault();
+        playCurrentAudio();
+      } else if (event.code === "Enter" && (state.completed || state.submitted)) {
+        event.preventDefault();
+        loadNextExercise();
+      } else if (
+        !state.completed &&
+        state.currentItem &&
+        state.currentItem.exercise_type === "audio_mc"
+      ) {
+        const idx = Number.parseInt(event.key, 10) - 1;
+        const choices = state.currentItem.payload.choices || [];
+        if (idx >= 0 && idx < choices.length) {
+          evaluateMultipleChoice(choices[idx]);
+        }
+      }
+    });
+  }
+
+  function init() {
+    cacheDom();
+
+    if (window.NsoundPiano) {
+      state.piano = window.NsoundPiano.createPiano(dom.pianoContainer, {
+        baseMidi: 60,
+        onNoteOn: (midi, source) => {
+          if (source === "pointer") {
+            state.pointerNotes.add(midi);
+          }
+          handleNoteInput(midi, source);
+          refreshLiveNotation();
+        },
+        onNoteOff: (midi, source) => {
+          if (source === "pointer") {
+            state.pointerNotes.delete(midi);
+            refreshLiveNotation();
+          }
+        },
+        onRangeChange: (low, high) => {
+          dom.pianoRangeLabel.textContent =
+            `${window.NsoundPiano.midiName(low)} \u2013 ${window.NsoundPiano.midiName(high)}`;
+        },
+      });
+
+      if (dom.benchPianoContainer) {
+        state.bench.piano = window.NsoundPiano.createPiano(dom.benchPianoContainer, {
+          baseMidi: 60,
+          onNoteOn: (midi, source) => handleBenchmarkNoteInput(midi, source),
+          onRangeChange: (low, high) => {
+            if (dom.benchPianoRange) {
+              dom.benchPianoRange.textContent =
+                `${window.NsoundPiano.midiName(low)} \u2013 ${window.NsoundPiano.midiName(high)}`;
+            }
+          },
+        });
+      }
+    }
+
+    wireEvents();
+    initWebMidi();
+    fetchTerminology();
+    fetchStats();
+    loadNextExercise();
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();
