@@ -47,6 +47,39 @@
     return styleNote(note, color);
   }
 
+  const HINT_REFERENCE = {
+    treble: {
+      lines: [
+        { key: "e/4", label: "E" },
+        { key: "g/4", label: "G" },
+        { key: "b/4", label: "B" },
+        { key: "d/5", label: "D" },
+        { key: "f/5", label: "F" },
+      ],
+      spaces: [
+        { key: "f/4", label: "F" },
+        { key: "a/4", label: "A" },
+        { key: "c/5", label: "C" },
+        { key: "e/5", label: "E" },
+      ],
+    },
+    bass: {
+      lines: [
+        { key: "g/2", label: "G" },
+        { key: "b/2", label: "B" },
+        { key: "d/3", label: "D" },
+        { key: "f/3", label: "F" },
+        { key: "a/3", label: "A" },
+      ],
+      spaces: [
+        { key: "a/2", label: "A" },
+        { key: "c/3", label: "C" },
+        { key: "e/3", label: "E" },
+        { key: "g/3", label: "G" },
+      ],
+    },
+  };
+
   function addBottomAnnotation(VF, staveNote, text) {
     if (!VF.Annotation) return;
     const annotation = new VF.Annotation(text)
@@ -154,7 +187,10 @@
   function renderSingleStaff(VF, context, width, clef, options) {
     const keySig = options.keySignature || "C";
     const preferFlats = FLAT_KEYS.has(keySig);
-    const stave = new VF.Stave(14, 24, width - 28);
+    const stave = new VF.Stave(4, 2, width - 8, {
+      spaceAboveStaffLn: 2,
+      spaceBelowStaffLn: 2,
+    });
     stave.addClef(clef);
     if (keySig && keySig !== "C") {
       stave.addKeySignature(keySig);
@@ -171,12 +207,12 @@
     );
 
     const availableWidth = Math.max(
-      140,
+      120,
       stave.getNoteEndX() - stave.getNoteStartX()
     );
     // Reserve a fixed right-side slot so target notes never shift horizontally.
-    const mainFormatWidth = Math.max(100, availableWidth - 95);
-    const overlayX = Math.max(40, availableWidth - 52);
+    const mainFormatWidth = Math.max(95, availableWidth - 78);
+    const overlayX = Math.max(36, availableWidth - 44);
 
     if (staveNotes.length > 0) {
       const voice = new VF.Voice({ numBeats: 4, beatValue: 4 }).setMode(
@@ -218,8 +254,8 @@
   function renderGrandStaff(VF, context, width, options) {
     const keySig = options.keySignature || "C";
     const preferFlats = FLAT_KEYS.has(keySig);
-    const trebleStave = new VF.Stave(22, 16, width - 40).addClef("treble");
-    const bassStave = new VF.Stave(22, 114, width - 40).addClef("bass");
+    const trebleStave = new VF.Stave(18, 14, width - 34).addClef("treble");
+    const bassStave = new VF.Stave(18, 110, width - 34).addClef("bass");
     if (keySig && keySig !== "C") {
       trebleStave.addKeySignature(keySig);
       bassStave.addKeySignature(keySig);
@@ -387,8 +423,10 @@
 
     const clef = options.clef || "treble";
     const isGrand = clef === "grand";
-    const width = 560;
-    const height = isGrand ? 245 : 155;
+    // Compact viewBox (380x108) eliminates blank top padding and matches the
+    // 172x108 side hint staves' vertical scale 1:1 (380 / 172 = 2.21).
+    const width = 380;
+    const height = isGrand ? 220 : 108;
 
     const renderer = new VF.Renderer(container, VF.Renderer.Backends.SVG);
     renderer.resize(width, height);
@@ -405,6 +443,64 @@
       svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
       svg.removeAttribute("width");
       svg.removeAttribute("height");
+      svg.style.width = "";
+      svg.style.height = "";
+    }
+  }
+
+  /**
+   * Render a standalone reference staff showing either the 5 lines or 4 spaces
+   * (gaps) labeled with their note letters, matching the central staff's scale.
+   */
+  function renderHintStaff(container, clef, mode) {
+    container.innerHTML = "";
+    const VF = getVexFlow();
+    if (!VF) return;
+
+    const resolvedClef = clef === "bass" ? "bass" : "treble";
+    const entries =
+      (HINT_REFERENCE[resolvedClef] && HINT_REFERENCE[resolvedClef][mode]) || [];
+    if (entries.length === 0) return;
+
+    // 172x108 matches the central 380x108 staff (380/172 = 2.21) so all 5 staff
+    // lines align horizontally across left, center, and right columns.
+    const width = 172;
+    const height = 108;
+    const renderer = new VF.Renderer(container, VF.Renderer.Backends.SVG);
+    renderer.resize(width, height);
+    const context = renderer.getContext();
+
+    const stave = new VF.Stave(4, 2, width - 8, {
+      spaceAboveStaffLn: 2,
+      spaceBelowStaffLn: 2,
+    }).addClef(resolvedClef);
+    stave.setContext(context).draw();
+
+    const color = mode === "lines" ? "#1d4ed8" : "#0f766e";
+    const staveNotes = entries.map(({ key, label }) => {
+      const note = makeStaveNote(VF, [key], "w", resolvedClef, color);
+      addBottomAnnotation(VF, note, label);
+      return note;
+    });
+
+    const voice = new VF.Voice({ numBeats: 4, beatValue: 4 }).setMode(
+      VF.Voice.Mode.SOFT
+    );
+    voice.addTickables(staveNotes);
+    const formatWidth = Math.max(
+      76,
+      stave.getNoteEndX() - stave.getNoteStartX() - 10
+    );
+    new VF.Formatter().joinVoices([voice]).format([voice], formatWidth);
+    voice.draw(context, stave);
+
+    const svg = container.querySelector("svg");
+    if (svg) {
+      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      svg.removeAttribute("width");
+      svg.removeAttribute("height");
+      svg.style.width = "";
+      svg.style.height = "";
     }
   }
 
@@ -412,5 +508,6 @@
     midiToVexKey,
     midiToLabel,
     renderExercise,
+    renderHintStaff,
   };
 })();

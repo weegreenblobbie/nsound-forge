@@ -25,16 +25,22 @@ def test_index_html_and_static_assets_served() -> None:
     assert "daily-goal-form" in html
     assert "activity-chart" in html
     assert "crpm-chart" in html
+    assert "btn-hint-staff" in html
+    assert "btn-hint-keys" in html
+    assert "hint-staff-lines" in html
+    assert "hint-staff-spaces" in html
+    assert "hint-lines-caption" in html
+    assert "octave-check-toggle" in html
     assert "/static/style.css" in html
     assert "/static/notation.js" in html
     assert "/static/piano.js" in html
     assert "/static/app.js" in html
 
     for path, expected_snippet in (
-        ("/static/style.css", ".term-popover"),
-        ("/static/notation.js", "window.NsoundNotation"),
-        ("/static/piano.js", "window.NsoundPiano"),
-        ("/static/app.js", "renderPromptWithTerms"),
+        ("/static/style.css", ".key-dot"),
+        ("/static/notation.js", "renderHintStaff"),
+        ("/static/piano.js", "setShowAllLabels"),
+        ("/static/app.js", "createDynamicsCompressor"),
     ):
         asset = client.get(path)
         assert asset.status_code == 200, f"Failed to serve {path}"
@@ -49,6 +55,9 @@ def test_terminology_yaml_and_api_endpoint() -> None:
     assert "major scale" in by_term
     assert "accidental" in by_term
     assert "accidentals" in by_term["accidental"]["aliases"]
+    assert "major 2nd" in by_term
+    assert "major 3rd" in by_term
+    assert "perfect 5th" in by_term
 
     for entry in terms:
         assert entry["url"].startswith("https://en.wikipedia.org/wiki/")

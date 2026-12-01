@@ -49,6 +49,8 @@ def test_tier1_curriculum_structure_and_uniqueness() -> None:
         payload = item.payload
         assert isinstance(payload.get("prompt"), str) and payload["prompt"]
         assert isinstance(payload.get("label"), str) and payload["label"]
+        assert isinstance(payload.get("stage"), int) and payload["stage"] >= 1
+        assert isinstance(payload.get("stage_title"), str) and payload["stage_title"]
         assert isinstance(payload.get("audio_url"), str)
         assert payload["audio_url"].startswith("/api/audio?")
         notes = payload.get("notes")
@@ -109,6 +111,24 @@ def test_tier1_required_musical_content() -> None:
         if i.track == "rhythm" and i.payload.get("category") == "meter"
     }
     assert meters == {"4/4", "3/4"}
+
+    # Harmony intervals use musical names (Major 2nd, Major 3rd, Perfect 5th)
+    harmony_intervals = [
+        i for i in items if i.track == "harmony" and i.payload.get("category") == "step_vs_skip"
+    ]
+    assert {i.payload["answer"] for i in harmony_intervals} == {
+        "Major 2nd",
+        "Major 3rd",
+        "Perfect 5th",
+    }
+
+    # Progressive staging: Sight Stage 1 is exclusively Treble clef; Bass clef is Stage 3
+    sight_stage1 = [i for i in items if i.track == "sight" and i.payload["stage"] == 1]
+    sight_stage3 = [i for i in items if i.track == "sight" and i.payload["stage"] == 3]
+    assert len(sight_stage1) >= 6
+    assert all(i.payload["clef"] == "treble" for i in sight_stage1)
+    assert len(sight_stage3) >= 4
+    assert all(i.payload["clef"] == "bass" for i in sight_stage3)
 
 
 def test_representative_curriculum_audio_urls_render_valid_wav() -> None:

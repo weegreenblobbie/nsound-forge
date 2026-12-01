@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -24,6 +25,8 @@ MAX_TIER: int = 6
 DEFAULT_DAILY_GOAL: int = 20
 MIN_DAILY_GOAL: int = 1
 MAX_DAILY_GOAL: int = 500
+STAGE_MASTERY_REPS: int = 2
+STAGE_MASTERY_RATIO: float = 0.80
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -302,6 +305,138 @@ class Database:
                 unlocked[track] = min(MAX_TIER, int(row["passed_tier"]) + 1)
         return unlocked
 
+    def _get_manual_stage_overrides(self) -> dict[str, int]:
+        overrides: dict[str, int] = {}
+        with self.connection() as conn:
+            rows = conn.execute(
+                "SELECT key, value FROM settings WHERE key LIKE 'stage_unlock_%'"
+            ).fetchall()
+        for row in rows:
+            track = str(row["key"])[len("stage_unlock_"):]
+            if track in TRACKS:
+                try:
+                    overrides[track] = max(1, int(row["value"]))
+                except (TypeError, ValueError):
+                    pass
+        return overrides
+
+    def get_stage_progress(
+        self,
+        unlocked_tiers: dict[str, int] | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """Compute per-track progressive stage mastery and unlocked stage numbers."""
+        tiers = unlocked_tiers if unlocked_tiers is not None else self.get_unlocked_tiers()
+        manual_overrides = self._get_manual_stage_overrides()
+
+        with self.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT i.id, i.tier, i.track, i.payload_json, COALESCE(s.reps, 0) AS reps
+                FROM items i
+                LEFT JOIN srs_state s ON s.item_id = i.id
+                ORDER BY i.tier ASC, i.track ASC, i.id ASC
+                """
+            ).fetchall()
+
+        grouped: dict[str, dict[int, dict[str, Any]]] = {track: {} for track in TRACKS}
+        for row in rows:
+            track = row["track"]
+            if track not in grouped:
+                continue
+            if int(row["tier"]) > tiers.get(track, 1):
+                continue
+            payload = json.loads(row["payload_json"])
+            stage_num = int(payload.get("stage", 1))
+            stage_title = str(payload.get("stage_title", f"Stage {stage_num}"))
+            bucket = grouped[track].setdefault(
+                stage_num,
+                {
+                    "stage": stage_num,
+                    "title": stage_title,
+                    "total_items": 0,
+                    "mastered_items": 0,
+                },
+            )
+            bucket["total_items"] += 1
+            if int(row["reps"]) >= STAGE_MASTERY_REPS:
+                bucket["mastered_items"] += 1
+
+        progress: dict[str, dict[str, Any]] = {}
+        for track in TRACKS:
+            stage_nums = sorted(grouped[track].keys())
+            if not stage_nums:
+                progress[track] = {
+                    "unlocked_stage": 1,
+                    "max_stage": 1,
+                    "stages": [],
+                }
+                continue
+
+            max_stage = stage_nums[-1]
+            unlocked_stage = min(max_stage, max(1, manual_overrides.get(track, 1)))
+            stage_list: list[dict[str, Any]] = []
+
+            for stage_num in stage_nums:
+                info = grouped[track][stage_num]
+                total = info["total_items"]
+                mastered = info["mastered_items"]
+                required = max(1, math.ceil(total * STAGE_MASTERY_RATIO))
+                is_unlocked = stage_num <= unlocked_stage
+                is_completed = mastered >= required
+                if is_unlocked and is_completed and stage_num == unlocked_stage:
+                    # Unlock next stage automatically once >=80% mastered.
+                    next_candidates = [s for s in stage_nums if s > stage_num]
+                    if next_candidates:
+                        unlocked_stage = max(unlocked_stage, next_candidates[0])
+                stage_list.append(
+                    {
+                        "stage": stage_num,
+                        "title": info["title"],
+                        "total_items": total,
+                        "mastered_items": mastered,
+                        "required_mastered": required,
+                        "unlocked": is_unlocked,
+                        "completed": is_completed,
+                    }
+                )
+
+            # Refresh unlocked flag for any newly promoted stage.
+            for entry in stage_list:
+                entry["unlocked"] = entry["stage"] <= unlocked_stage
+
+            progress[track] = {
+                "unlocked_stage": unlocked_stage,
+                "max_stage": max_stage,
+                "stages": stage_list,
+            }
+
+        return progress
+
+    def unlock_next_stage(self, track: str) -> int:
+        """Manually unlock the next stage for `track` and persist in settings."""
+        if track not in TRACKS:
+            raise ValueError(f"Unknown track {track!r}")
+        progress = self.get_stage_progress()[track]
+        current = progress["unlocked_stage"]
+        max_stage = progress["max_stage"]
+        target = min(max_stage, current + 1)
+        with self.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO settings (key, value) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                (f"stage_unlock_{track}", str(target)),
+            )
+        return target
+
+    def get_unlocked_stages(
+        self,
+        unlocked_tiers: dict[str, int] | None = None,
+    ) -> dict[str, int]:
+        progress = self.get_stage_progress(unlocked_tiers=unlocked_tiers)
+        return {track: info["unlocked_stage"] for track, info in progress.items()}
+
     def _track_tier_filter(
         self,
         unlocked_tiers: dict[str, int],
@@ -326,6 +461,7 @@ class Database:
         now: datetime | None = None,
         unlocked_tiers: dict[str, int] | None = None,
         track: str | None = None,
+        unlocked_stages: dict[str, int] | None = None,
     ) -> list[tuple[dict[str, Any], SrsState]]:
         now_ts = format_timestamp(now if now is not None else utc_now())
         tiers = unlocked_tiers if unlocked_tiers is not None else self.get_unlocked_tiers()
@@ -344,12 +480,21 @@ class Database:
                 """,
                 params,
             ).fetchall()
-        return [(_row_to_item(row), _row_to_srs(row)) for row in rows]
+        results = [(_row_to_item(row), _row_to_srs(row)) for row in rows]
+        if unlocked_stages is not None:
+            results = [
+                (item, state)
+                for item, state in results
+                if int(item["payload"].get("stage", 1))
+                <= unlocked_stages.get(item["track"], 1)
+            ]
+        return results
 
     def get_unseen_items(
         self,
         unlocked_tiers: dict[str, int] | None = None,
         track: str | None = None,
+        unlocked_stages: dict[str, int] | None = None,
     ) -> list[dict[str, Any]]:
         tiers = unlocked_tiers if unlocked_tiers is not None else self.get_unlocked_tiers()
         filter_sql, params = self._track_tier_filter(tiers, track=track)
@@ -364,13 +509,22 @@ class Database:
                 """,
                 params,
             ).fetchall()
-        return [_row_to_item(row) for row in rows]
+        items = [_row_to_item(row) for row in rows]
+        if unlocked_stages is not None:
+            items = [
+                item
+                for item in items
+                if int(item["payload"].get("stage", 1))
+                <= unlocked_stages.get(item["track"], 1)
+            ]
+        return items
 
     def get_upcoming_items(
         self,
         now: datetime | None = None,
         unlocked_tiers: dict[str, int] | None = None,
         track: str | None = None,
+        unlocked_stages: dict[str, int] | None = None,
     ) -> list[tuple[dict[str, Any], SrsState]]:
         now_ts = format_timestamp(now if now is not None else utc_now())
         tiers = unlocked_tiers if unlocked_tiers is not None else self.get_unlocked_tiers()
@@ -389,7 +543,15 @@ class Database:
                 """,
                 params,
             ).fetchall()
-        return [(_row_to_item(row), _row_to_srs(row)) for row in rows]
+        results = [(_row_to_item(row), _row_to_srs(row)) for row in rows]
+        if unlocked_stages is not None:
+            results = [
+                (item, state)
+                for item, state in results
+                if int(item["payload"].get("stage", 1))
+                <= unlocked_stages.get(item["track"], 1)
+            ]
+        return results
 
     def get_recent_reviews(self, limit: int = 8) -> list[tuple[str, str]]:
         """Return recent (item_id, track) tuples ordered most-recent first."""
@@ -736,6 +898,7 @@ class Database:
 
         return {
             "unlocked_tiers": unlocked_tiers,
+            "stage_progress": self.get_stage_progress(unlocked_tiers=unlocked_tiers),
             "daily_goal": daily_goal,
             "today_reviews": today_reviews,
             "daily_goal_met": today_reviews >= daily_goal,

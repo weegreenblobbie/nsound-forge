@@ -151,12 +151,27 @@ def create_app(db_path: str | Path | None = None) -> Flask:
 
         now = utc_now()
         unlocked = db.get_unlocked_tiers()
-        due_items = db.get_due_items(now=now, unlocked_tiers=unlocked, track=track_param)
-        unseen_items = db.get_unseen_items(unlocked_tiers=unlocked, track=track_param)
+        unlocked_stages = db.get_unlocked_stages(unlocked_tiers=unlocked)
+        due_items = db.get_due_items(
+            now=now,
+            unlocked_tiers=unlocked,
+            track=track_param,
+            unlocked_stages=unlocked_stages,
+        )
+        unseen_items = db.get_unseen_items(
+            unlocked_tiers=unlocked,
+            track=track_param,
+            unlocked_stages=unlocked_stages,
+        )
         upcoming_items = (
             []
             if (due_items or unseen_items)
-            else db.get_upcoming_items(now=now, unlocked_tiers=unlocked, track=track_param)
+            else db.get_upcoming_items(
+                now=now,
+                unlocked_tiers=unlocked,
+                track=track_param,
+                unlocked_stages=unlocked_stages,
+            )
         )
 
         recent = db.get_recent_reviews(limit=8)
@@ -252,6 +267,18 @@ def create_app(db_path: str | Path | None = None) -> Flask:
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify({"daily_goal": goal, "stats": db.get_stats()})
+
+    @app.post("/api/stages/unlock")
+    def api_unlock_stage() -> Response | tuple[Response, int]:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("track"), str):
+            return jsonify({"error": "Request body must include 'track'"}), 400
+        track = body["track"].strip().lower()
+        try:
+            new_stage = db.unlock_next_stage(track)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"track": track, "unlocked_stage": new_stage, "stats": db.get_stats()})
 
     @app.post("/api/benchmark/start")
     def api_benchmark_start() -> Response | tuple[Response, int]:

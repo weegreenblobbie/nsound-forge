@@ -129,3 +129,18 @@
   aliases: intervals
   url: https://en.wikipedia.org/wiki/Interval_(music)
   summary: The distance in pitch between two notes.
+
+- term: major 2nd
+  aliases: major second
+  url: https://en.wikipedia.org/wiki/Major_second
+  summary: An interval spanning two semitones (one whole step), such as C to D.
+
+- term: major 3rd
+  aliases: major third
+  url: https://en.wikipedia.org/wiki/Major_third
+  summary: An interval spanning four semitones (two whole steps), such as C to E, giving major chords their bright quality.
+
+- term: perfect 5th
+  aliases: perfect fifth
+  url: https://en.wikipedia.org/wiki/Perfect_fifth
+  summary: A consonant interval spanning seven semitones, such as C to G, forming the outer frame of major and minor triads.

@@ -335,5 +335,47 @@ def test_benchmark_start_finish_and_tier_unlock(tmp_path: Path) -> None:
     )
 
 
+def test_progressive_stage_mastery_and_manual_unlock(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "stages_test.db")
+    client = app.test_client()
+    db: Database = app.config["DB"]
+
+    # Initially, only Stage 1 is unlocked for every track.
+    stats = client.get("/api/stats").get_json()
+    assert stats["stage_progress"]["rhythm"]["unlocked_stage"] == 1
+    assert stats["stage_progress"]["sight"]["unlocked_stage"] == 1
+
+    # /api/session/next?track=sight only serves Stage 1 (treble clef).
+    sight_next = client.get("/api/session/next?track=sight").get_json()
+    assert sight_next["item"]["payload"]["stage"] == 1
+    assert sight_next["item"]["payload"]["clef"] == "treble"
+
+    # Master all 3 rhythm Stage 1 items (reps >= 2) -> Stage 2 unlocks automatically.
+    rhythm_stage1 = [
+        item
+        for item in db.get_items(max_tier=1, track="rhythm")
+        if item["payload"]["stage"] == 1
+    ]
+    assert len(rhythm_stage1) == 3
+
+    for item in rhythm_stage1:
+        for _ in range(2):
+            resp = client.post(
+                "/api/session/answer",
+                json={"item_id": item["id"], "correct": True, "response_ms": 1100},
+            )
+            assert resp.status_code == 200
+
+    stats_after = client.get("/api/stats").get_json()
+    assert stats_after["stage_progress"]["rhythm"]["unlocked_stage"] == 2
+    assert stats_after["stage_progress"]["rhythm"]["stages"][0]["completed"] is True
+
+    # Manual stage unlock works and rejects unknown tracks.
+    assert client.post("/api/stages/unlock", json={"track": "bogus"}).status_code == 400
+    unlock_resp = client.post("/api/stages/unlock", json={"track": "sight"})
+    assert unlock_resp.status_code == 200
+    assert unlock_resp.get_json()["unlocked_stage"] == 2
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__]))

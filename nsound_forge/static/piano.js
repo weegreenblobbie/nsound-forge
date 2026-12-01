@@ -24,6 +24,8 @@
     let lastFeedback = null;
     let lastHeld = new Set();
     let lastSelected = new Set();
+    let showAllLabels = false;
+    let wrapperEl = null;
 
     function isPointerHolding(midi) {
       for (const heldMidi of activePointers.values()) {
@@ -60,7 +62,8 @@
       keyElements = new Map();
 
       const wrapper = document.createElement("div");
-      wrapper.className = "piano-keys";
+      wrapper.className = showAllLabels ? "piano-keys show-all-labels" : "piano-keys";
+      wrapperEl = wrapper;
 
       const whiteKeys = [];
       const blackKeys = [];
@@ -87,6 +90,11 @@
         const labelText = midiName(midi);
         btn.setAttribute("aria-label", labelText);
 
+        const dot = document.createElement("span");
+        dot.className = "key-dot";
+        dot.setAttribute("aria-hidden", "true");
+        btn.appendChild(dot);
+
         const label = document.createElement("span");
         label.className = "key-label";
         label.textContent = labelText;
@@ -104,6 +112,11 @@
         btn.dataset.midi = String(midi);
         const labelText = midiName(midi);
         btn.setAttribute("aria-label", labelText);
+
+        const dot = document.createElement("span");
+        dot.className = "key-dot";
+        dot.setAttribute("aria-hidden", "true");
+        btn.appendChild(dot);
 
         const label = document.createElement("span");
         label.className = "key-label";
@@ -205,6 +218,13 @@
       applyKeyStates();
     }
 
+    function setShowAllLabels(flag) {
+      showAllLabels = Boolean(flag);
+      if (wrapperEl) {
+        wrapperEl.classList.toggle("show-all-labels", showAllLabels);
+      }
+    }
+
     render();
 
     return {
@@ -215,6 +235,7 @@
       highlightSelected,
       setFeedback,
       clearFeedback,
+      setShowAllLabels,
       getRange: () => ({ low: baseMidi, high: baseMidi + numSemitones - 1 }),
       midiName,
     };

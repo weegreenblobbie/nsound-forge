@@ -40,8 +40,14 @@
     piano: null,
     promptAudio: new Audio(),
     audioCtx: null,
+    masterGain: null,
+    masterCompressor: null,
     noteBuffers: new Map(),
     noteFetches: new Map(),
+    hintStaff: false,
+    hintKeys: false,
+    octaveCheckEnabled: false,
+    octaveReady: true,
     terminologyMap: new Map(),
     terminologyRegex: null,
     lastStats: null,
@@ -92,15 +98,23 @@
 
     dom.badgeTier = document.getElementById("badge-tier");
     dom.badgeTrack = document.getElementById("badge-track");
+    dom.badgeStage = document.getElementById("badge-stage");
     dom.badgeMode = document.getElementById("badge-mode");
     dom.autoplayToggle = document.getElementById("autoplay-toggle");
     dom.exercisePrompt = document.getElementById("exercise-prompt");
 
     dom.btnPlayAudio = document.getElementById("btn-play-audio");
+    dom.btnHintStaff = document.getElementById("btn-hint-staff");
+    dom.btnHintKeys = document.getElementById("btn-hint-keys");
     dom.audioHint = document.getElementById("audio-hint");
 
     dom.notationContainer = document.getElementById("notation-container");
     dom.notationMask = document.getElementById("notation-hidden-mask");
+    dom.hintStaffLines = document.getElementById("hint-staff-lines");
+    dom.hintStaffLinesSvg = document.getElementById("hint-staff-lines-svg");
+    dom.hintLinesCaption = document.getElementById("hint-lines-caption");
+    dom.hintStaffSpaces = document.getElementById("hint-staff-spaces");
+    dom.hintStaffSpacesSvg = document.getElementById("hint-staff-spaces-svg");
     dom.sequenceProgress = document.getElementById("sequence-progress");
 
     dom.feedbackBanner = document.getElementById("feedback-banner");
@@ -111,6 +125,8 @@
     dom.mcContainer = document.getElementById("mc-container");
     dom.pianoSection = document.getElementById("piano-section");
     dom.pianoInstruction = document.getElementById("piano-instruction");
+    dom.octaveCheckToggle = document.getElementById("octave-check-toggle");
+    dom.octaveCheckBanner = document.getElementById("octave-check-banner");
     dom.pianoContainer = document.getElementById("piano-container");
     dom.pianoRangeLabel = document.getElementById("piano-range-label");
     dom.btnOctaveDown = document.getElementById("btn-octave-down");
@@ -214,7 +230,24 @@
     if (!state.audioCtx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) {
-        state.audioCtx = new AudioCtx();
+        const ctx = new AudioCtx();
+        // Master gain + soft-knee dynamics limiter prevents clipping on chords or hard strikes.
+        const masterGain = ctx.createGain();
+        masterGain.gain.value = 0.48;
+
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -10;
+        compressor.knee.value = 12;
+        compressor.ratio.value = 12;
+        compressor.attack.value = 0.003;
+        compressor.release.value = 0.15;
+
+        masterGain.connect(compressor);
+        compressor.connect(ctx.destination);
+
+        state.audioCtx = ctx;
+        state.masterGain = masterGain;
+        state.masterCompressor = compressor;
       }
     }
     if (state.audioCtx && state.audioCtx.state === "suspended") {
@@ -232,7 +265,20 @@
     }
   }
 
-  function playDecodedBuffer(ctx, buffer) {
+  function startBufferedNote(ctx, buffer, velocity) {
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const velNorm = Math.max(1, Math.min(127, velocity ?? 96)) / 127;
+    const noteGain = ctx.createGain();
+    noteGain.gain.value = 0.28 + 0.42 * velNorm;
+
+    src.connect(noteGain);
+    noteGain.connect(state.masterGain || ctx.destination);
+    src.start(0);
+  }
+
+  function playDecodedBuffer(ctx, buffer, velocity) {
     if (ctx.state === "suspended") {
       const requestedAt = performance.now();
       if (dom.audioHint) {
@@ -245,32 +291,27 @@
             dom.audioHint.textContent = "";
           }
           if (performance.now() - requestedAt < 500) {
-            const src = ctx.createBufferSource();
-            src.buffer = buffer;
-            src.connect(ctx.destination);
-            src.start(0);
+            startBufferedNote(ctx, buffer, velocity);
           }
         })
         .catch(() => {});
       return;
     }
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.connect(ctx.destination);
-    src.start(0);
+    startBufferedNote(ctx, buffer, velocity);
   }
 
-  function playNoteSound(midi) {
+  function playNoteSound(midi, velocity = 96) {
     const ctx = getAudioContext();
     if (!ctx) {
       const fallback = new Audio(`/api/audio?type=note&notes=${midi}&duration=0.6`);
+      fallback.volume = 0.5;
       fallback.play().catch(() => {});
       return;
     }
 
     const cached = state.noteBuffers.get(midi);
     if (cached) {
-      playDecodedBuffer(ctx, cached);
+      playDecodedBuffer(ctx, cached, velocity);
       return;
     }
 
@@ -296,7 +337,7 @@
 
     pending.then((decoded) => {
       if (decoded) {
-        playDecodedBuffer(ctx, decoded);
+        playDecodedBuffer(ctx, decoded, velocity);
       }
     });
   }
@@ -374,7 +415,7 @@
 
     if (isNoteOn) {
       state.heldNotes.add(data1);
-      playNoteSound(data1);
+      playNoteSound(data1, data2);
       if (state.activeView === "benchmark" && state.bench.running) {
         if (state.bench.piano) {
           state.bench.piano.ensureNotesVisible([data1]);
@@ -464,6 +505,44 @@
     renderNotation(state.lastNotationStatus, state.lastPlayedMidi);
   }
 
+  function renderStaffHints(item) {
+    const show = Boolean(state.hintStaff && item);
+    if (dom.hintStaffLinesSvg) {
+      dom.hintStaffLinesSvg.classList.toggle("visible", show);
+    }
+    if (dom.hintStaffSpacesSvg) {
+      dom.hintStaffSpacesSvg.classList.toggle("visible", show);
+    }
+
+    if (!show) {
+      if (dom.hintStaffLinesSvg) dom.hintStaffLinesSvg.innerHTML = "";
+      if (dom.hintStaffSpacesSvg) dom.hintStaffSpacesSvg.innerHTML = "";
+      if (dom.hintLinesCaption) {
+        dom.hintLinesCaption.classList.remove("visible");
+        dom.hintLinesCaption.textContent = "\u00a0";
+      }
+      return;
+    }
+
+    const clef = item.payload.clef || "treble";
+    if (window.NsoundNotation && window.NsoundNotation.renderHintStaff) {
+      if (dom.hintStaffLinesSvg) {
+        window.NsoundNotation.renderHintStaff(dom.hintStaffLinesSvg, clef, "lines");
+      }
+      if (dom.hintStaffSpacesSvg) {
+        window.NsoundNotation.renderHintStaff(dom.hintStaffSpacesSvg, clef, "spaces");
+      }
+    }
+
+    if (dom.hintLinesCaption) {
+      dom.hintLinesCaption.textContent =
+        clef === "bass"
+          ? "Good Boys Do Fine Always"
+          : "Every Good Boy Does Fine";
+      dom.hintLinesCaption.classList.add("visible");
+    }
+  }
+
   function renderNotation(status, playedMidi) {
     const item = state.currentItem;
     if (!item) return;
@@ -498,6 +577,7 @@
       });
     }
 
+    renderStaffHints(item);
     renderSequenceDots(status);
   }
 
@@ -599,9 +679,75 @@
     }
   }
 
+  function updateOctaveCheckBanner(mode, text) {
+    if (!dom.octaveCheckBanner) return;
+    if (!mode || !text) {
+      dom.octaveCheckBanner.hidden = true;
+      dom.octaveCheckBanner.textContent = "";
+      return;
+    }
+    dom.octaveCheckBanner.hidden = false;
+    dom.octaveCheckBanner.className = `octave-check-banner ${mode}`;
+    dom.octaveCheckBanner.textContent = text;
+  }
+
+  function resetOctaveCheckForItem(item) {
+    const isMidiMode =
+      item &&
+      (item.exercise_type === "visual_midi" || item.exercise_type === "audio_midi");
+    if (isMidiMode && state.octaveCheckEnabled) {
+      state.octaveReady = false;
+      updateOctaveCheckBanner(
+        "waiting",
+        "Octave check: press any key on your MIDI keyboard to verify your octave (won't count as wrong)."
+      );
+    } else {
+      state.octaveReady = true;
+      updateOctaveCheckBanner(null, "");
+    }
+  }
+
+  function evaluateMidiOctaveCheck(midi, expectedNotes) {
+    const minTarget = Math.min(...expectedNotes);
+    const maxTarget = Math.max(...expectedNotes);
+    const base = Math.floor(midi / 12) * 12;
+    const top = base + 24;
+    const lowName = window.NsoundPiano ? window.NsoundPiano.midiName(base) : String(base);
+    const highName = window.NsoundPiano ? window.NsoundPiano.midiName(top) : String(top);
+    const rangeLabel = `${lowName}\u2013${highName}`;
+
+    if (maxTarget > top) {
+      const octavesUp = Math.ceil((maxTarget - top) / 12);
+      updateOctaveCheckBanner(
+        "adjust",
+        `Keyboard is in ${rangeLabel} — press Octave + (${octavesUp}x) on your MIDI keyboard, then press a key to confirm.`
+      );
+      return;
+    }
+    if (minTarget < base) {
+      const octavesDown = Math.ceil((base - minTarget) / 12);
+      updateOctaveCheckBanner(
+        "adjust",
+        `Keyboard is in ${rangeLabel} — press Octave - (${octavesDown}x) on your MIDI keyboard, then press a key to confirm.`
+      );
+      return;
+    }
+
+    state.octaveReady = true;
+    state.promptStartedAt = performance.now();
+    updateOctaveCheckBanner(
+      "ok",
+      `Octave OK (${rangeLabel}) — ready! Play the exercise now.`
+    );
+  }
+
   function handleNoteInput(midi, source) {
     if (source === "pointer") {
-      playNoteSound(midi);
+      playNoteSound(midi, 96);
+      if (!state.octaveReady) {
+        state.octaveReady = true;
+        updateOctaveCheckBanner(null, "");
+      }
     }
 
     const item = state.currentItem;
@@ -612,6 +758,12 @@
 
     const expected = item.payload.notes || [];
     if (expected.length === 0) return;
+
+    // Octave check gate: verify MIDI octave without counting as wrong.
+    if (source === "midi" && state.octaveCheckEnabled && !state.octaveReady) {
+      evaluateMidiOctaveCheck(midi, expected);
+      return;
+    }
 
     // 1. Single-note prompt: evaluate immediately on noteOn; allow retry if wrong.
     if (expected.length === 1) {
@@ -958,6 +1110,11 @@
 
       dom.badgeTier.textContent = `Tier ${data.item.tier}`;
       dom.badgeTrack.textContent = TRACK_LABELS[data.item.track] || data.item.track;
+      if (dom.badgeStage) {
+        const stg = data.item.payload.stage || 1;
+        const stgTitle = data.item.payload.stage_title || `Stage ${stg}`;
+        dom.badgeStage.textContent = `Stage ${stg}: ${stgTitle}`;
+      }
       dom.badgeMode.textContent =
         MODE_LABELS[data.item.exercise_type] || data.item.exercise_type;
       renderPromptWithTerms(dom.exercisePrompt, data.item.payload.prompt);
@@ -965,6 +1122,7 @@
       renderNotation("pending", []);
       renderMultipleChoice(data.item);
       renderPianoForItem(data.item);
+      resetOctaveCheckForItem(data.item);
 
       const shouldAutoPlay =
         dom.autoplayToggle.checked &&
@@ -1021,16 +1179,22 @@
     renderActivityChart(stats);
     renderCrpmChart(stats);
 
-    // Render Skill Tree track cards
+    // Render Skill Tree track cards (with progressive Stage chunks)
     dom.skillsGrid.innerHTML = "";
     const unlocked = stats.unlocked_tiers || {};
     const progress = stats.track_progress || {};
+    const stageProgress = stats.stage_progress || {};
     Object.entries(TRACK_LABELS).forEach(([trackKey, trackTitle]) => {
       const info = progress[trackKey] || {
         total_items: 0,
         seen_items: 0,
         due_items: 0,
         mastered_items: 0,
+      };
+      const stgInfo = stageProgress[trackKey] || {
+        unlocked_stage: 1,
+        max_stage: 1,
+        stages: [],
       };
       const pct = info.total_items
         ? Math.round((info.seen_items / info.total_items) * 100)
@@ -1044,7 +1208,8 @@
 
       const badge = document.createElement("span");
       badge.className = "badge badge-tier";
-      badge.textContent = `Unlocked: Tier ${unlocked[trackKey] || 1} / 6`;
+      badge.textContent =
+        `Tier ${unlocked[trackKey] || 1} \u00b7 Stage ${stgInfo.unlocked_stage}/${stgInfo.max_stage}`;
 
       const summary = document.createElement("p");
       summary.className = "muted";
@@ -1062,6 +1227,42 @@
       card.appendChild(badge);
       card.appendChild(summary);
       card.appendChild(barTrack);
+
+      if (stgInfo.stages && stgInfo.stages.length > 0) {
+        const stageList = document.createElement("div");
+        stageList.className = "stage-list";
+        stgInfo.stages.forEach((s) => {
+          const row = document.createElement("div");
+          row.className = "stage-row";
+          if (!s.unlocked) row.classList.add("locked");
+          if (s.completed) row.classList.add("completed");
+
+          const nameSpan = document.createElement("span");
+          nameSpan.textContent = `${s.stage}. ${s.title}`;
+
+          const statusSpan = document.createElement("strong");
+          if (!s.unlocked) {
+            statusSpan.textContent = "Locked";
+          } else {
+            statusSpan.textContent = `${s.mastered_items}/${s.total_items}`;
+          }
+
+          row.appendChild(nameSpan);
+          row.appendChild(statusSpan);
+          stageList.appendChild(row);
+        });
+        card.appendChild(stageList);
+
+        if (stgInfo.unlocked_stage < stgInfo.max_stage) {
+          const unlockBtn = document.createElement("button");
+          unlockBtn.type = "button";
+          unlockBtn.className = "btn btn-ghost btn-sm";
+          unlockBtn.textContent = `Unlock Stage ${stgInfo.unlocked_stage + 1} Early`;
+          unlockBtn.addEventListener("click", () => unlockNextStage(trackKey));
+          card.appendChild(unlockBtn);
+        }
+      }
+
       dom.skillsGrid.appendChild(card);
     });
 
@@ -1102,6 +1303,22 @@
     Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
     if (text !== null) el.textContent = text;
     return el;
+  }
+
+  async function unlockNextStage(track) {
+    try {
+      const resp = await fetch("/api/stages/unlock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ track }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data.stats) applyStatsToUi(data.stats);
+      }
+    } catch {
+      // Ignore transient errors.
+    }
   }
 
   async function saveDailyGoal(goalVal) {
@@ -1805,6 +2022,45 @@
 
     dom.btnPlayAudio.addEventListener("click", playCurrentAudio);
     dom.btnNext.addEventListener("click", loadNextExercise);
+
+    if (dom.btnHintStaff) {
+      dom.btnHintStaff.addEventListener("click", () => {
+        state.hintStaff = !state.hintStaff;
+        dom.btnHintStaff.classList.toggle("active", state.hintStaff);
+        dom.btnHintStaff.setAttribute("aria-pressed", String(state.hintStaff));
+        // Toggle left/right hint staves without touching or redrawing the central staff.
+        renderStaffHints(state.currentItem);
+      });
+    }
+    if (dom.btnHintKeys) {
+      dom.btnHintKeys.addEventListener("click", () => {
+        state.hintKeys = !state.hintKeys;
+        dom.btnHintKeys.classList.toggle("active", state.hintKeys);
+        dom.btnHintKeys.setAttribute("aria-pressed", String(state.hintKeys));
+        if (state.piano) state.piano.setShowAllLabels(state.hintKeys);
+      });
+    }
+    if (dom.octaveCheckToggle) {
+      try {
+        state.octaveCheckEnabled =
+          window.localStorage.getItem("nsoundforge_octave_check") === "1";
+      } catch {
+        state.octaveCheckEnabled = false;
+      }
+      dom.octaveCheckToggle.checked = state.octaveCheckEnabled;
+      dom.octaveCheckToggle.addEventListener("change", () => {
+        state.octaveCheckEnabled = dom.octaveCheckToggle.checked;
+        try {
+          window.localStorage.setItem(
+            "nsoundforge_octave_check",
+            state.octaveCheckEnabled ? "1" : "0"
+          );
+        } catch {
+          // Ignore storage restrictions.
+        }
+        resetOctaveCheckForItem(state.currentItem);
+      });
+    }
 
     dom.midiSelect.addEventListener("change", () => {
       if (!state.midiAccess) return;

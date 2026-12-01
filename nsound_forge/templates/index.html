@@ -73,6 +73,7 @@
           <div class="exercise-badges">
             <span id="badge-tier" class="badge badge-tier">Tier 1</span>
             <span id="badge-track" class="badge badge-track">Sight</span>
+            <span id="badge-stage" class="badge badge-mode">Stage 1</span>
             <span id="badge-mode" class="badge badge-mode">Visual &rarr; MIDI</span>
           </div>
           <label class="toggle-label" title="Automatically play prompt audio when an exercise loads">
@@ -87,14 +88,35 @@
           <button id="btn-play-audio" class="btn btn-primary" type="button">
             &#9654; Play Audio <kbd>Space</kbd>
           </button>
+          <div class="hint-controls" role="group" aria-label="Practice hints">
+            <button id="btn-hint-staff" class="btn btn-ghost btn-sm btn-hint" type="button" aria-pressed="false">
+              &#128161; Staff Hints
+            </button>
+            <button id="btn-hint-keys" class="btn btn-ghost btn-sm btn-hint" type="button" aria-pressed="false">
+              &#127929; Key Names
+            </button>
+          </div>
           <span id="audio-hint" class="audio-hint" aria-live="polite"></span>
         </div>
 
         <div id="notation-wrapper" class="notation-wrapper">
-          <div id="notation-container" class="notation-container" aria-label="Musical notation staff"></div>
-          <div id="notation-hidden-mask" class="notation-mask" hidden>
-            <span class="mask-icon" aria-hidden="true">&#127911;</span>
-            <p>Listen first &mdash; staff notation reveals after you answer.</p>
+          <div class="notation-stage">
+            <aside id="hint-staff-lines" class="hint-staff-slot" aria-label="Staff lines guide">
+              <div id="hint-staff-lines-svg" class="hint-staff-svg"></div>
+              <p id="hint-lines-caption" class="hint-caption">&nbsp;</p>
+            </aside>
+
+            <div class="notation-center">
+              <div id="notation-container" class="notation-container" aria-label="Musical notation staff"></div>
+              <div id="notation-hidden-mask" class="notation-mask" hidden>
+                <span class="mask-icon" aria-hidden="true">&#127911;</span>
+                <p>Listen first &mdash; staff notation reveals after you answer.</p>
+              </div>
+            </div>
+
+            <aside id="hint-staff-spaces" class="hint-staff-slot" aria-label="Staff spaces guide">
+              <div id="hint-staff-spaces-svg" class="hint-staff-svg"></div>
+            </aside>
           </div>
           <div id="sequence-progress" class="sequence-progress" hidden></div>
         </div>
@@ -119,11 +141,16 @@
               Play on your USB MIDI keyboard or tap the keys below.
             </span>
             <div class="piano-controls">
+              <label class="toggle-label" title="Press any MIDI key first to verify your octave without counting as wrong">
+                <input type="checkbox" id="octave-check-toggle">
+                <span>Octave check</span>
+              </label>
               <button id="btn-octave-down" class="btn btn-ghost btn-sm" type="button" title="Shift keyboard down one octave">Oct &minus;</button>
               <span id="piano-range-label" class="piano-range-label">C4 &ndash; C6</span>
               <button id="btn-octave-up" class="btn btn-ghost btn-sm" type="button" title="Shift keyboard up one octave">Oct +</button>
             </div>
           </div>
+          <div id="octave-check-banner" class="octave-check-banner" hidden aria-live="polite"></div>
           <div id="piano-container" class="piano-container"></div>
         </div>
       </article>

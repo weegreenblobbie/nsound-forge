@@ -86,6 +86,7 @@ def _tier1_sight_items() -> list[CurriculumItem]:
         ("bass_c3", 48, "bass", "Bass C (C3)"),
     ]
     for slug, midi_note, clef, label in landmarks:
+        is_bass = clef == "bass"
         items.append(
             CurriculumItem(
                 id=f"t1:sight:landmark:{slug}",
@@ -93,6 +94,12 @@ def _tier1_sight_items() -> list[CurriculumItem]:
                 track="sight",
                 exercise_type="visual_midi",
                 payload={
+                    "stage": 3 if is_bass else 1,
+                    "stage_title": (
+                        "Bass Clef Landmarks & Steps"
+                        if is_bass
+                        else "Treble Landmarks & Steps"
+                    ),
                     "category": "landmark_note",
                     "prompt": f"Play landmark note {label} on the {clef} staff",
                     "label": label,
@@ -107,16 +114,17 @@ def _tier1_sight_items() -> list[CurriculumItem]:
 
     # 2. Stepwise reading (2nds and 3rds anchored to landmarks)
     stepwise_pairs = [
-        ("c4_d4", [60, 62], "treble", "C4 -> D4 (Ascending 2nd)"),
-        ("c4_e4", [60, 64], "treble", "C4 -> E4 (Ascending 3rd)"),
-        ("g4_a4", [67, 69], "treble", "G4 -> A4 (Ascending 2nd)"),
-        ("g4_f4", [67, 65], "treble", "G4 -> F4 (Descending 2nd)"),
-        ("g4_e4", [67, 64], "treble", "G4 -> E4 (Descending 3rd)"),
-        ("f3_g3", [53, 55], "bass", "F3 -> G3 (Ascending 2nd)"),
-        ("f3_a3", [53, 57], "bass", "F3 -> A3 (Ascending 3rd)"),
-        ("f3_e3", [53, 52], "bass", "F3 -> E3 (Descending 2nd)"),
+        ("c4_d4", [60, 62], "treble", "C4 -> D4 (Major 2nd)"),
+        ("c4_e4", [60, 64], "treble", "C4 -> E4 (Major 3rd)"),
+        ("g4_a4", [67, 69], "treble", "G4 -> A4 (Major 2nd)"),
+        ("g4_f4", [67, 65], "treble", "G4 -> F4 (Major 2nd Down)"),
+        ("g4_e4", [67, 64], "treble", "G4 -> E4 (Minor 3rd Down)"),
+        ("f3_g3", [53, 55], "bass", "F3 -> G3 (Major 2nd)"),
+        ("f3_a3", [53, 57], "bass", "F3 -> A3 (Major 3rd)"),
+        ("f3_e3", [53, 52], "bass", "F3 -> E3 (Minor 2nd Down)"),
     ]
     for slug, notes, clef, label in stepwise_pairs:
+        is_bass = clef == "bass"
         seq_spec = ";".join(f"{n}@0.55" for n in notes)
         items.append(
             CurriculumItem(
@@ -125,6 +133,12 @@ def _tier1_sight_items() -> list[CurriculumItem]:
                 track="sight",
                 exercise_type="visual_midi",
                 payload={
+                    "stage": 3 if is_bass else 1,
+                    "stage_title": (
+                        "Bass Clef Landmarks & Steps"
+                        if is_bass
+                        else "Treble Landmarks & Steps"
+                    ),
                     "category": "stepwise_interval",
                     "prompt": f"Read and play the two-note pattern ({clef} clef)",
                     "label": label,
@@ -154,6 +168,8 @@ def _tier1_sight_items() -> list[CurriculumItem]:
                 track="sight",
                 exercise_type="visual_midi",
                 payload={
+                    "stage": 2,
+                    "stage_title": "Treble Major Scales & Triads",
                     "category": "major_scale",
                     "prompt": f"Play the {label} ascending",
                     "label": label,
@@ -185,6 +201,8 @@ def _tier1_sight_items() -> list[CurriculumItem]:
                 track="sight",
                 exercise_type="visual_midi",
                 payload={
+                    "stage": 2,
+                    "stage_title": "Treble Major Scales & Triads",
                     "category": "basic_triad",
                     "prompt": f"Play the {label} in root position",
                     "label": label,
@@ -216,6 +234,8 @@ def _tier1_ear_items() -> list[CurriculumItem]:
                 track="ear",
                 exercise_type="audio_midi",
                 payload={
+                    "stage": 2,
+                    "stage_title": "Pitch Matching & G/F Scale Degrees",
                     "category": "pitch_match",
                     "prompt": "Listen to the C major cadence and match the target pitch",
                     "label": f"Pitch Match: {note_name}",
@@ -249,6 +269,8 @@ def _tier1_ear_items() -> list[CurriculumItem]:
                 track="ear",
                 exercise_type="audio_mc",
                 payload={
+                    "stage": 1,
+                    "stage_title": "Contour & C Major Scale Degrees",
                     "category": "contour",
                     "prompt": "Is the second note higher, lower, or the same pitch?",
                     "label": label,
@@ -272,6 +294,12 @@ def _tier1_ear_items() -> list[CurriculumItem]:
     ]
     for key_name, tonic, prefer_flats in (("C", 60, False), ("G", 67, False), ("F", 65, True)):
         drone_bass = tonic - 12
+        stage_num = 1 if key_name == "C" else 2
+        stage_title = (
+            "Contour & C Major Scale Degrees"
+            if key_name == "C"
+            else "Pitch Matching & G/F Scale Degrees"
+        )
         for deg_num, semitones, answer in degree_specs:
             target = tonic + semitones
             # Play tonic drone first, then hold drone + target scale degree together.
@@ -284,6 +312,8 @@ def _tier1_ear_items() -> list[CurriculumItem]:
                     track="ear",
                     exercise_type="audio_mc",
                     payload={
+                        "stage": stage_num,
+                        "stage_title": stage_title,
                         "category": "scale_degree",
                         "prompt": (
                             f"After the {key_name} major cadence and tonic drone, "
@@ -323,6 +353,8 @@ def _tier1_ear_items() -> list[CurriculumItem]:
                     track="ear",
                     exercise_type="audio_mc",
                     payload={
+                        "stage": 3,
+                        "stage_title": "Major vs. Minor Triads",
                         "category": "triad_quality",
                         "prompt": "Identify whether the chord is a Major or Minor triad",
                         "label": f"{key_name} {answer}",
@@ -382,6 +414,8 @@ def _tier1_rhythm_items() -> list[CurriculumItem]:
                 track="rhythm",
                 exercise_type="audio_mc",
                 payload={
+                    "stage": 1,
+                    "stage_title": "Note Values",
                     "category": "note_value",
                     "prompt": "Identify the note value played over a 4-beat bar (120 BPM)",
                     "label": label,
@@ -434,6 +468,8 @@ def _tier1_rhythm_items() -> list[CurriculumItem]:
                 track="rhythm",
                 exercise_type="audio_mc",
                 payload={
+                    "stage": 2,
+                    "stage_title": "4/4 & 3/4 Meters",
                     "category": "meter",
                     "prompt": "Listen to the accented downbeats and identify the meter",
                     "label": label,
@@ -476,6 +512,8 @@ def _tier1_harmony_items() -> list[CurriculumItem]:
                 track="harmony",
                 exercise_type="audio_mc",
                 payload={
+                    "stage": 2,
+                    "stage_title": "Key Signatures & Triad Spelling",
                     "category": "scale_spelling",
                     "prompt": f"Which accidentals belong to the {key_name} Major scale?",
                     "label": label,
@@ -492,14 +530,14 @@ def _tier1_harmony_items() -> list[CurriculumItem]:
             )
         )
 
-    # 2. Steps vs. skips (2nds vs. 3rds vs. 5ths)
-    motion_choices = ["Step (2nd)", "Skip (3rd)", "Leap (5th)"]
+    # 2. Core musical intervals (Major 2nd, Major 3rd, Perfect 5th)
+    motion_choices = ["Major 2nd", "Major 3rd", "Perfect 5th"]
     motion_specs = [
-        ("c4_d4", [60, 62], "Step (2nd)", "Motion: C4 to D4 (Step)"),
-        ("g4_f4", [67, 65], "Step (2nd)", "Motion: G4 to F4 (Step)"),
-        ("c4_e4", [60, 64], "Skip (3rd)", "Motion: C4 to E4 (Skip)"),
-        ("f4_a4", [65, 69], "Skip (3rd)", "Motion: F4 to A4 (Skip)"),
-        ("c4_g4", [60, 67], "Leap (5th)", "Motion: C4 to G4 (Leap)"),
+        ("c4_d4", [60, 62], "Major 2nd", "Interval: C4 to D4 (Major 2nd)"),
+        ("g4_f4", [67, 65], "Major 2nd", "Interval: G4 to F4 (Major 2nd)"),
+        ("c4_e4", [60, 64], "Major 3rd", "Interval: C4 to E4 (Major 3rd)"),
+        ("f4_a4", [65, 69], "Major 3rd", "Interval: F4 to A4 (Major 3rd)"),
+        ("c4_g4", [60, 67], "Perfect 5th", "Interval: C4 to G4 (Perfect 5th)"),
     ]
     for slug, notes, answer, label in motion_specs:
         seq_spec = f"{notes[0]}@0.6;{notes[1]}@0.8"
@@ -510,8 +548,10 @@ def _tier1_harmony_items() -> list[CurriculumItem]:
                 track="harmony",
                 exercise_type="audio_mc",
                 payload={
+                    "stage": 1,
+                    "stage_title": "Core Intervals",
                     "category": "step_vs_skip",
-                    "prompt": "Is this melodic motion a step (2nd), skip (3rd), or leap (5th)?",
+                    "prompt": "Identify the interval between these two notes",
                     "label": label,
                     "clef": "treble",
                     "key": "C",
@@ -541,6 +581,8 @@ def _tier1_harmony_items() -> list[CurriculumItem]:
                 track="harmony",
                 exercise_type="audio_mc",
                 payload={
+                    "stage": 2,
+                    "stage_title": "Key Signatures & Triad Spelling",
                     "category": "triad_spelling",
                     "prompt": f"Select the notes that spell a {key_name} Major triad",
                     "label": label,
