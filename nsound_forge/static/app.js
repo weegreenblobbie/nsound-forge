@@ -4,7 +4,9 @@
 (function () {
   "use strict";
 
-  const CHORD_WINDOW_MS = 150;
+  const DEFAULT_CHORD_WINDOW_MS = 450;
+  const PROMPT_GAIN = 1.05;
+  const FLAT_KEYS = new Set(["F", "Bb", "Eb", "Ab", "Db", "Gb", "Cb", "Dm", "Gm", "Cm", "Fm"]);
 
   const TRACK_LABELS = {
     sight: "Sight-Reading",
@@ -39,6 +41,9 @@
     activeMidiInput: null,
     piano: null,
     promptAudio: new Audio(),
+    activePromptSource: null,
+    promptBuffers: new Map(),
+    promptFetches: new Map(),
     audioCtx: null,
     masterGain: null,
     masterCompressor: null,
@@ -48,6 +53,7 @@
     hintKeys: false,
     octaveCheckEnabled: false,
     octaveReady: true,
+    chordWindowMs: DEFAULT_CHORD_WINDOW_MS,
     terminologyMap: new Map(),
     terminologyRegex: null,
     lastStats: null,
@@ -146,6 +152,11 @@
     dom.goalSaveStatus = document.getElementById("goal-save-status");
     dom.goalPresets = Array.from(document.querySelectorAll(".goal-preset"));
 
+    dom.chordWindowForm = document.getElementById("chord-window-form");
+    dom.inputChordWindow = document.getElementById("input-chord-window");
+    dom.chordWindowStatus = document.getElementById("chord-window-status");
+    dom.chordPresets = Array.from(document.querySelectorAll(".chord-preset"));
+
     dom.windowBtns = Array.from(document.querySelectorAll(".window-btn"));
     dom.activitySummaryRow = document.getElementById("activity-summary-row");
     dom.activityChart = document.getElementById("activity-chart");
@@ -209,21 +220,114 @@
 
   /* ---- Audio Playback ---- */
 
-  function playCurrentAudio() {
-    if (!state.currentItem || !state.currentItem.payload.audio_url) return;
-    const url = state.currentItem.payload.audio_url;
-    dom.audioHint.textContent = "Playing...";
+  function stopPromptAudio() {
+    if (state.activePromptSource) {
+      try {
+        state.activePromptSource.stop();
+      } catch {
+        // Already ended.
+      }
+      state.activePromptSource = null;
+    }
     state.promptAudio.pause();
     state.promptAudio.currentTime = 0;
-    state.promptAudio.src = url;
-    state.promptAudio
-      .play()
-      .then(() => {
-        dom.audioHint.textContent = "";
-      })
-      .catch(() => {
-        dom.audioHint.textContent = "Click Play Audio to hear prompt.";
-      });
+  }
+
+  function playPromptUrl(url, onStatus) {
+    if (!url) return;
+    stopPromptAudio();
+
+    const ctx = getAudioContext();
+    if (!ctx) {
+      state.promptAudio.volume = PROMPT_GAIN;
+      state.promptAudio.src = url;
+      state.promptAudio
+        .play()
+        .then(() => {
+          if (onStatus) onStatus("");
+        })
+        .catch(() => {
+          if (onStatus) onStatus("Click Play Audio to hear prompt.");
+        });
+      return;
+    }
+
+    const startBuffer = (buffer) => {
+      const playNow = () => {
+        stopPromptAudio();
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        const gainNode = ctx.createGain();
+        gainNode.gain.value = PROMPT_GAIN;
+        src.connect(gainNode);
+        gainNode.connect(state.masterGain || ctx.destination);
+        src.onended = () => {
+          if (state.activePromptSource === src) {
+            state.activePromptSource = null;
+          }
+        };
+        state.activePromptSource = src;
+        src.start(0);
+        if (onStatus) onStatus("");
+      };
+
+      if (ctx.state === "suspended") {
+        const requestedAt = performance.now();
+        if (onStatus) onStatus("Click Play Audio to hear prompt.");
+        ctx
+          .resume()
+          .then(() => {
+            if (performance.now() - requestedAt < 500) {
+              playNow();
+            }
+          })
+          .catch(() => {});
+        return;
+      }
+      playNow();
+    };
+
+    const cached = state.promptBuffers.get(url);
+    if (cached) {
+      startBuffer(cached);
+      return;
+    }
+
+    let pending = state.promptFetches.get(url);
+    if (!pending) {
+      pending = fetch(url)
+        .then((resp) => {
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          return resp.arrayBuffer();
+        })
+        .then((arrayBuf) => ctx.decodeAudioData(arrayBuf))
+        .then((decoded) => {
+          state.promptBuffers.set(url, decoded);
+          state.promptFetches.delete(url);
+          return decoded;
+        })
+        .catch(() => {
+          state.promptFetches.delete(url);
+          return null;
+        });
+      state.promptFetches.set(url, pending);
+    }
+
+    pending.then((decoded) => {
+      if (decoded) {
+        startBuffer(decoded);
+      } else if (onStatus) {
+        onStatus("Could not load audio.");
+      }
+    });
+  }
+
+  function playCurrentAudio() {
+    if (!state.currentItem || !state.currentItem.payload.audio_url) return;
+    dom.audioHint.textContent = "Playing...";
+    playPromptUrl(state.currentItem.payload.audio_url, (msg) => {
+      dom.audioHint.textContent = msg;
+    });
   }
 
   function getAudioContext() {
@@ -231,15 +335,16 @@
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) {
         const ctx = new AudioCtx();
-        // Master gain + soft-knee dynamics limiter prevents clipping on chords or hard strikes.
+        // Volume-matched to PROMPT_AUDIO_VOLUME (0.55) with a soft-knee limiter
+        // so chords and firm MIDI strikes stay crisp without distorting.
         const masterGain = ctx.createGain();
-        masterGain.gain.value = 0.48;
+        masterGain.gain.value = 0.72;
 
         const compressor = ctx.createDynamicsCompressor();
-        compressor.threshold.value = -10;
+        compressor.threshold.value = -6;
         compressor.knee.value = 12;
         compressor.ratio.value = 12;
-        compressor.attack.value = 0.003;
+        compressor.attack.value = 0.002;
         compressor.release.value = 0.15;
 
         masterGain.connect(compressor);
@@ -271,7 +376,7 @@
 
     const velNorm = Math.max(1, Math.min(127, velocity ?? 96)) / 127;
     const noteGain = ctx.createGain();
-    noteGain.gain.value = 0.28 + 0.42 * velNorm;
+    noteGain.gain.value = 0.42 + 0.28 * velNorm;
 
     src.connect(noteGain);
     noteGain.connect(state.masterGain || ctx.destination);
@@ -407,6 +512,25 @@
     dom.midiStatus.textContent = "MIDI:";
   }
 
+  function isOctaveCheckPending() {
+    const item = state.currentItem;
+    return Boolean(
+      state.activeView === "practice" &&
+        item &&
+        !state.completed &&
+        (item.exercise_type === "visual_midi" || item.exercise_type === "audio_midi") &&
+        state.octaveCheckEnabled &&
+        !state.octaveReady
+    );
+  }
+
+  function preferFlatsForItem(item) {
+    if (!item || !item.payload) return false;
+    if (FLAT_KEYS.has(item.payload.key || "")) return true;
+    const vexNotes = item.payload.vex_notes || [];
+    return vexNotes.some((key) => /^[a-g]b\//i.test(String(key)));
+  }
+
   function handleMidiMessage(event) {
     const [status, data1, data2 = 0] = event.data;
     const command = status & 0xf0;
@@ -415,8 +539,8 @@
 
     if (isNoteOn) {
       state.heldNotes.add(data1);
-      playNoteSound(data1, data2);
       if (state.activeView === "benchmark" && state.bench.running) {
+        playNoteSound(data1, data2);
         if (state.bench.piano) {
           state.bench.piano.ensureNotesVisible([data1]);
           state.bench.piano.highlightHeld(state.heldNotes);
@@ -424,12 +548,19 @@
         handleBenchmarkNoteInput(data1, "midi");
         return;
       }
+
+      const silentCheck = isOctaveCheckPending();
+      if (!silentCheck) {
+        playNoteSound(data1, data2);
+      }
       if (state.piano) {
         state.piano.ensureNotesVisible([data1]);
         state.piano.highlightHeld(state.heldNotes);
       }
       handleNoteInput(data1, "midi");
-      refreshLiveNotation();
+      if (!silentCheck) {
+        refreshLiveNotation();
+      }
     } else if (isNoteOff) {
       state.heldNotes.delete(data1);
       if (state.activeView === "benchmark" && state.bench.running) {
@@ -564,6 +695,7 @@
       window.NsoundNotation.renderExercise(dom.notationContainer, {
         clef: item.payload.clef || "treble",
         keySignature: item.payload.key || "C",
+        preferFlats: preferFlatsForItem(item),
         timeSignature: item.payload.meter || null,
         targetVexNotes: item.payload.vex_notes || [],
         targetMidi: item.payload.notes || [],
@@ -637,7 +769,10 @@
     const isMidiMode =
       item.exercise_type === "visual_midi" || item.exercise_type === "audio_midi";
     dom.pianoSection.hidden = !isMidiMode;
-    if (!isMidiMode || !state.piano) return;
+    if (!state.piano) return;
+
+    state.piano.setPreferFlats(preferFlatsForItem(item));
+    if (!isMidiMode) return;
 
     state.piano.clearFeedback();
     state.piano.ensureNotesVisible(item.payload.notes || [60]);
@@ -835,7 +970,7 @@
         if (!state.completed && state.chordBuffer.size > 0) {
           evaluateChordBuffer();
         }
-      }, CHORD_WINDOW_MS);
+      }, state.chordWindowMs);
     }
   }
 
@@ -921,9 +1056,10 @@
     dom.feedbackBanner.className = "feedback-banner wrong";
     dom.feedbackTitle.textContent = "Wrong (counted) \u2014 try playing the correct key(s) to continue";
 
+    const useFlats = preferFlatsForItem(item);
     const playedNames =
       playedMidi.length > 0 && window.NsoundNotation
-        ? ` | Played: ${playedMidi.map((m) => window.NsoundNotation.midiToLabel(m, false)).join(", ")}`
+        ? ` | Played: ${playedMidi.map((m) => window.NsoundNotation.midiToLabel(m, useFlats)).join(", ")}`
         : "";
     const timingSuffix = wasFirstSubmission ? ` (${responseMs} ms)` : "";
     dom.feedbackDetail.textContent =
@@ -943,6 +1079,7 @@
     renderNotation(correct ? "correct" : "wrong", playedMidi);
     if (state.piano) {
       const targetNotes = item.payload.notes || [];
+      state.piano.setPreferFlats(preferFlatsForItem(item));
       if (dom.pianoSection.hidden) {
         dom.pianoSection.hidden = false;
         dom.pianoInstruction.textContent =
@@ -967,9 +1104,10 @@
       dom.feedbackTitle.textContent = "Not quite \u2014 review the notation";
     }
 
+    const useFlats = preferFlatsForItem(item);
     const playedNames =
       playedMidi.length > 0 && window.NsoundNotation
-        ? ` | Played: ${playedMidi.map((m) => window.NsoundNotation.midiToLabel(m, false)).join(", ")}`
+        ? ` | Played: ${playedMidi.map((m) => window.NsoundNotation.midiToLabel(m, useFlats)).join(", ")}`
         : "";
     dom.feedbackDetail.textContent =
       `Answer: ${item.payload.label}${playedNames} (${responseMs} ms)`;
@@ -1172,6 +1310,12 @@
     if (dom.inputDailyGoal && document.activeElement !== dom.inputDailyGoal) {
       dom.inputDailyGoal.value = String(goal);
     }
+    if (typeof stats.chord_window_ms === "number") {
+      state.chordWindowMs = stats.chord_window_ms;
+      if (dom.inputChordWindow && document.activeElement !== dom.inputChordWindow) {
+        dom.inputChordWindow.value = String(stats.chord_window_ms);
+      }
+    }
     dom.statTotal.textContent = String(stats.total_reviews);
     dom.statAccuracy.textContent = `${Math.round((stats.accuracy || 0) * 100)}%`;
     dom.statDue.textContent = String(stats.due_count || 0);
@@ -1344,6 +1488,33 @@
       if (data.stats) applyStatsToUi(data.stats);
     } catch {
       dom.goalSaveStatus.textContent = "Network error.";
+    }
+  }
+
+  async function saveChordWindow(msVal) {
+    const parsed = Number.parseInt(String(msVal), 10);
+    if (!Number.isFinite(parsed) || parsed < 100 || parsed > 1500) {
+      dom.chordWindowStatus.textContent = "Enter 100 to 1500 ms.";
+      return;
+    }
+    dom.chordWindowStatus.textContent = "Saving...";
+    try {
+      const resp = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chord_window_ms: parsed }),
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        dom.chordWindowStatus.textContent = err.error || "Could not save.";
+        return;
+      }
+      const data = await resp.json();
+      state.chordWindowMs = data.chord_window_ms;
+      dom.chordWindowStatus.textContent = `Saved (${data.chord_window_ms} ms)`;
+      if (data.stats) applyStatsToUi(data.stats);
+    } catch {
+      dom.chordWindowStatus.textContent = "Network error.";
     }
   }
 
@@ -1676,10 +1847,7 @@
   function playBenchmarkAudio() {
     const item = state.bench.currentItem;
     if (!item || !item.payload.audio_url) return;
-    state.promptAudio.pause();
-    state.promptAudio.currentTime = 0;
-    state.promptAudio.src = item.payload.audio_url;
-    state.promptAudio.play().catch(() => {});
+    playPromptUrl(item.payload.audio_url);
   }
 
   function updateBenchmarkHud() {
@@ -1819,6 +1987,7 @@
       dom.benchMcContainer.hidden = true;
       dom.benchPianoSection.hidden = false;
       if (state.bench.piano) {
+        state.bench.piano.setPreferFlats(preferFlatsForItem(item));
         state.bench.piano.clearFeedback();
         state.bench.piano.ensureNotesVisible(item.payload.notes || [60]);
       }
@@ -1927,7 +2096,7 @@
         if (state.bench.running && state.bench.chordBuffer.size > 0) {
           evaluateBenchmarkChord();
         }
-      }, CHORD_WINDOW_MS);
+      }, state.chordWindowMs);
     }
   }
 
@@ -1944,7 +2113,7 @@
     clearBenchTimers();
     state.bench.running = false;
     state.bench.currentItem = null;
-    state.promptAudio.pause();
+    stopPromptAudio();
     dom.benchActive.hidden = true;
     dom.benchResults.hidden = true;
     dom.benchSetup.hidden = false;
@@ -1953,7 +2122,7 @@
   async function finishBenchmark() {
     clearBenchTimers();
     state.bench.running = false;
-    state.promptAudio.pause();
+    stopPromptAudio();
 
     const { tier, track, correct, wrong } = state.bench;
     dom.benchActive.hidden = true;
@@ -2087,6 +2256,19 @@
         const val = btn.dataset.goal;
         if (dom.inputDailyGoal) dom.inputDailyGoal.value = val;
         saveDailyGoal(val);
+      });
+    });
+    if (dom.chordWindowForm) {
+      dom.chordWindowForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        saveChordWindow(dom.inputChordWindow.value);
+      });
+    }
+    dom.chordPresets.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const val = btn.dataset.ms;
+        if (dom.inputChordWindow) dom.inputChordWindow.value = val;
+        saveChordWindow(val);
       });
     });
     dom.windowBtns.forEach((btn) => {

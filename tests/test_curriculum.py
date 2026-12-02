@@ -43,7 +43,11 @@ def test_tier1_curriculum_structure_and_uniqueness() -> None:
     assert tracks_present == set(TRACKS)
 
     for item in items:
-        assert item.tier == 1
+        assert item.tier in (1, 2)
+        if item.payload.get("category") == "pitch_match":
+            assert item.tier == 2
+        else:
+            assert item.tier == 1
         assert item.track in TRACKS
         assert item.exercise_type in VALID_EXERCISE_TYPES
         payload = item.payload
@@ -98,11 +102,14 @@ def test_tier1_required_musical_content() -> None:
     assert {i.payload["answer"] for i in degrees} == {"Do (1)", "Mi (3)", "Sol (5)"}
     assert all(i.payload.get("cadence_key") in {"C", "G", "F"} for i in degrees)
 
-    # Basic triads across sight, ear, and harmony
+    # Basic triads across sight, ear, and harmony (no stray key signatures)
     assert by_id["t1:sight:triad:c_major"].payload["notes"] == [60, 64, 67]
     assert by_id["t1:sight:triad:g_major"].payload["notes"] == [67, 71, 74]
     assert by_id["t1:sight:triad:f_major"].payload["notes"] == [65, 69, 72]
     assert by_id["t1:ear:triad:c_minor"].payload["notes"] == [60, 63, 67]
+    for item in items:
+        if item.payload.get("category") in {"basic_triad", "triad_quality", "triad_spelling"}:
+            assert item.payload["key"] == "C", f"Standalone triad {item.id} should not set key signature"
 
     # Rhythm note values & 4/4 and 3/4 meters
     meters = {

@@ -199,14 +199,23 @@ def test_flask_session_and_stats_flow(tmp_path: Path) -> None:
     assert initial_data["daily_streak"] == 0
     assert initial_data["daily_goal"] == 20
 
-    # Configure daily_goal to 1 via /api/settings and verify validation.
-    assert client.get("/api/settings").get_json() == {"daily_goal": 20}
+    # Configure daily_goal and chord_window_ms via /api/settings and verify validation.
+    assert client.get("/api/settings").get_json() == {
+        "daily_goal": 20,
+        "chord_window_ms": 450,
+    }
     assert client.post("/api/settings", json={"daily_goal": 0}).status_code == 400
     assert client.post("/api/settings", json={"daily_goal": 999}).status_code == 400
     assert client.post("/api/settings", json={"daily_goal": True}).status_code == 400
-    upd_goal = client.post("/api/settings", json={"daily_goal": 1})
+    assert client.post("/api/settings", json={"chord_window_ms": 50}).status_code == 400
+    assert client.post("/api/settings", json={"chord_window_ms": 2000}).status_code == 400
+    assert client.post("/api/settings", json={"chord_window_ms": False}).status_code == 400
+    upd_goal = client.post(
+        "/api/settings", json={"daily_goal": 1, "chord_window_ms": 600}
+    )
     assert upd_goal.status_code == 200
     assert upd_goal.get_json()["daily_goal"] == 1
+    assert upd_goal.get_json()["chord_window_ms"] == 600
 
     # Fetch first exercise and answer it fluently.
     next_1 = client.get("/api/session/next")

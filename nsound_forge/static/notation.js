@@ -186,7 +186,7 @@
 
   function renderSingleStaff(VF, context, width, clef, options) {
     const keySig = options.keySignature || "C";
-    const preferFlats = FLAT_KEYS.has(keySig);
+    const preferFlats = Boolean(options.preferFlats) || FLAT_KEYS.has(keySig);
     const stave = new VF.Stave(4, 2, width - 8, {
       spaceAboveStaffLn: 2,
       spaceBelowStaffLn: 2,
@@ -253,7 +253,7 @@
 
   function renderGrandStaff(VF, context, width, options) {
     const keySig = options.keySignature || "C";
-    const preferFlats = FLAT_KEYS.has(keySig);
+    const preferFlats = Boolean(options.preferFlats) || FLAT_KEYS.has(keySig);
     const trebleStave = new VF.Stave(18, 14, width - 34).addClef("treble");
     const bassStave = new VF.Stave(18, 110, width - 34).addClef("bass");
     if (keySig && keySig !== "C") {

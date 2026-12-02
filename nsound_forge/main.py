@@ -255,18 +255,43 @@ def create_app(db_path: str | Path | None = None) -> Flask:
 
     @app.get("/api/settings")
     def api_get_settings() -> Response:
-        return jsonify({"daily_goal": db.get_daily_goal()})
+        return jsonify(
+            {
+                "daily_goal": db.get_daily_goal(),
+                "chord_window_ms": db.get_chord_window_ms(),
+            }
+        )
 
     @app.post("/api/settings")
     def api_update_settings() -> Response | tuple[Response, int]:
         body = request.get_json(silent=True)
-        if not isinstance(body, dict) or "daily_goal" not in body:
-            return jsonify({"error": "Request body must include 'daily_goal'"}), 400
+        if not isinstance(body, dict) or (
+            "daily_goal" not in body and "chord_window_ms" not in body
+        ):
+            return (
+                jsonify(
+                    {
+                        "error": (
+                            "Request body must include 'daily_goal' or 'chord_window_ms'"
+                        )
+                    }
+                ),
+                400,
+            )
         try:
-            goal = db.set_daily_goal(body["daily_goal"])
+            if "daily_goal" in body:
+                db.set_daily_goal(body["daily_goal"])
+            if "chord_window_ms" in body:
+                db.set_chord_window_ms(body["chord_window_ms"])
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        return jsonify({"daily_goal": goal, "stats": db.get_stats()})
+        return jsonify(
+            {
+                "daily_goal": db.get_daily_goal(),
+                "chord_window_ms": db.get_chord_window_ms(),
+                "stats": db.get_stats(),
+            }
+        )
 
     @app.post("/api/stages/unlock")
     def api_unlock_stage() -> Response | tuple[Response, int]:

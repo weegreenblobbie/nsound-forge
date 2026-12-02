@@ -25,6 +25,9 @@ MAX_TIER: int = 6
 DEFAULT_DAILY_GOAL: int = 20
 MIN_DAILY_GOAL: int = 1
 MAX_DAILY_GOAL: int = 500
+DEFAULT_CHORD_WINDOW_MS: int = 450
+MIN_CHORD_WINDOW_MS: int = 100
+MAX_CHORD_WINDOW_MS: int = 1500
 STAGE_MASTERY_REPS: int = 2
 STAGE_MASTERY_RATIO: float = 0.80
 
@@ -642,6 +645,39 @@ class Database:
             )
         return goal
 
+    def get_chord_window_ms(self) -> int:
+        """Return the timing window (ms) for grouping simultaneous MIDI chord notes."""
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT value FROM settings WHERE key = 'chord_window_ms'"
+            ).fetchone()
+        if row is None:
+            return DEFAULT_CHORD_WINDOW_MS
+        try:
+            window_ms = int(row["value"])
+        except (TypeError, ValueError):
+            return DEFAULT_CHORD_WINDOW_MS
+        return max(MIN_CHORD_WINDOW_MS, min(MAX_CHORD_WINDOW_MS, window_ms))
+
+    def set_chord_window_ms(self, window_ms: int) -> int:
+        """Persist a new chord arrival timing window (100..1500 ms)."""
+        if isinstance(window_ms, bool) or not isinstance(window_ms, int):
+            raise ValueError("chord_window_ms must be an integer")
+        if window_ms < MIN_CHORD_WINDOW_MS or window_ms > MAX_CHORD_WINDOW_MS:
+            raise ValueError(
+                f"chord_window_ms {window_ms} must be in "
+                f"[{MIN_CHORD_WINDOW_MS}, {MAX_CHORD_WINDOW_MS}]"
+            )
+        with self.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO settings (key, value) VALUES ('chord_window_ms', ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                (str(window_ms),),
+            )
+        return window_ms
+
     def record_benchmark(
         self,
         tier: int,
@@ -892,6 +928,7 @@ class Database:
             }
 
         daily_goal = self.get_daily_goal()
+        chord_window_ms = self.get_chord_window_ms()
         weekly = self.get_activity_window(days=7, today=current.date(), daily_goal=daily_goal)
         monthly = self.get_activity_window(days=30, today=current.date(), daily_goal=daily_goal)
         today_reviews = weekly["days"][-1]["reviews"] if weekly["days"] else 0
@@ -900,6 +937,7 @@ class Database:
             "unlocked_tiers": unlocked_tiers,
             "stage_progress": self.get_stage_progress(unlocked_tiers=unlocked_tiers),
             "daily_goal": daily_goal,
+            "chord_window_ms": chord_window_ms,
             "today_reviews": today_reviews,
             "daily_goal_met": today_reviews >= daily_goal,
             "daily_streak": self.get_daily_streak(

@@ -186,6 +186,8 @@ def _tier1_sight_items() -> list[CurriculumItem]:
         )
 
     # 4. Basic root-position major triads on sight (C, G, F)
+    # Standalone triads use no key signature ("C") so stray sharps/flats
+    # (like F# on G-B-D or Bb on F-A-C) don't clutter the staff.
     triads = [
         ("C", 60, False, "C Major Triad"),
         ("G", 67, False, "G Major Triad"),
@@ -207,7 +209,7 @@ def _tier1_sight_items() -> list[CurriculumItem]:
                     "prompt": f"Play the {label} in root position",
                     "label": label,
                     "clef": "treble",
-                    "key": key_name,
+                    "key": "C",
                     "notes": notes,
                     "vex_notes": [
                         midi_to_vexflow(n, prefer_flats=prefer_flats) for n in notes
@@ -224,18 +226,20 @@ def _tier1_sight_items() -> list[CurriculumItem]:
 def _tier1_ear_items() -> list[CurriculumItem]:
     items: list[CurriculumItem] = []
 
-    # 1. Pitch matching (single diatonic notes in C major with C tonal center)
+    # 1. Pitch matching (single diatonic notes in C major with C tonal center).
+    # Placed in Tier 2 (Diatonic Core) since finding an arbitrary pitch by ear
+    # on a keyboard is a step beyond Tier 1 contour & 1-3-5 scale degrees.
     for midi_note in (60, 62, 64, 65, 67, 69, 72):
         note_name = midi_to_note_name(midi_note)
         items.append(
             CurriculumItem(
                 id=f"t1:ear:pitch_match:{note_name.lower()}",
-                tier=1,
+                tier=2,
                 track="ear",
                 exercise_type="audio_midi",
                 payload={
-                    "stage": 2,
-                    "stage_title": "Pitch Matching & G/F Scale Degrees",
+                    "stage": 1,
+                    "stage_title": "Diatonic Pitch Matching",
                     "category": "pitch_match",
                     "prompt": "Listen to the C major cadence and match the target pitch",
                     "label": f"Pitch Match: {note_name}",
@@ -298,7 +302,7 @@ def _tier1_ear_items() -> list[CurriculumItem]:
         stage_title = (
             "Contour & C Major Scale Degrees"
             if key_name == "C"
-            else "Pitch Matching & G/F Scale Degrees"
+            else "G & F Major Scale Degrees"
         )
         for deg_num, semitones, answer in degree_specs:
             target = tonic + semitones
@@ -359,7 +363,7 @@ def _tier1_ear_items() -> list[CurriculumItem]:
                         "prompt": "Identify whether the chord is a Major or Minor triad",
                         "label": f"{key_name} {answer}",
                         "clef": "treble",
-                        "key": key_name,
+                        "key": "C",
                         "notes": notes,
                         "vex_notes": [
                             midi_to_vexflow(n, prefer_flats=prefer_flats) for n in notes
@@ -587,7 +591,7 @@ def _tier1_harmony_items() -> list[CurriculumItem]:
                     "prompt": f"Select the notes that spell a {key_name} Major triad",
                     "label": label,
                     "clef": "treble",
-                    "key": key_name,
+                    "key": "C",
                     "notes": notes,
                     "vex_notes": [midi_to_vexflow(n) for n in notes],
                     "choices": triad_spelling_choices,

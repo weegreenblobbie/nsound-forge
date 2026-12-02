@@ -5,11 +5,13 @@
   "use strict";
 
   const BLACK_PITCH_CLASSES = new Set([1, 3, 6, 8, 10]);
-  const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  const SHARP_NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  const FLAT_NOTE_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
 
-  function midiName(midi) {
+  function midiName(midi, preferFlats = false) {
+    const names = preferFlats ? FLAT_NOTE_NAMES : SHARP_NOTE_NAMES;
     const octave = Math.floor(midi / 12) - 1;
-    return `${NOTE_NAMES[midi % 12]}${octave}`;
+    return `${names[((midi % 12) + 12) % 12]}${octave}`;
   }
 
   function createPiano(container, options = {}) {
@@ -25,6 +27,7 @@
     let lastHeld = new Set();
     let lastSelected = new Set();
     let showAllLabels = false;
+    let preferFlats = Boolean(options.preferFlats);
     let wrapperEl = null;
 
     function isPointerHolding(midi) {
@@ -87,7 +90,7 @@
         btn.type = "button";
         btn.className = midi % 12 === 0 ? "piano-key white key-c" : "piano-key white";
         btn.dataset.midi = String(midi);
-        const labelText = midiName(midi);
+        const labelText = midiName(midi, preferFlats);
         btn.setAttribute("aria-label", labelText);
 
         const dot = document.createElement("span");
@@ -110,7 +113,7 @@
         btn.type = "button";
         btn.className = "piano-key black";
         btn.dataset.midi = String(midi);
-        const labelText = midiName(midi);
+        const labelText = midiName(midi, preferFlats);
         btn.setAttribute("aria-label", labelText);
 
         const dot = document.createElement("span");
@@ -225,6 +228,18 @@
       }
     }
 
+    function setPreferFlats(flag) {
+      const next = Boolean(flag);
+      if (next === preferFlats) return;
+      preferFlats = next;
+      keyElements.forEach((btn, midi) => {
+        const labelText = midiName(midi, preferFlats);
+        btn.setAttribute("aria-label", labelText);
+        const labelEl = btn.querySelector(".key-label");
+        if (labelEl) labelEl.textContent = labelText;
+      });
+    }
+
     render();
 
     return {
@@ -236,6 +251,7 @@
       setFeedback,
       clearFeedback,
       setShowAllLabels,
+      setPreferFlats,
       getRange: () => ({ low: baseMidi, high: baseMidi + numSemitones - 1 }),
       midiName,
     };

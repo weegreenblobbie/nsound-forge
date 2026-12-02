@@ -23,6 +23,7 @@ def test_index_html_and_static_assets_served() -> None:
     assert "vexflow@5.0.0" in html
     assert "bench-timer" in html
     assert "daily-goal-form" in html
+    assert "chord-window-form" in html
     assert "activity-chart" in html
     assert "crpm-chart" in html
     assert "btn-hint-staff" in html
@@ -39,8 +40,8 @@ def test_index_html_and_static_assets_served() -> None:
     for path, expected_snippet in (
         ("/static/style.css", ".key-dot"),
         ("/static/notation.js", "renderHintStaff"),
-        ("/static/piano.js", "setShowAllLabels"),
-        ("/static/app.js", "createDynamicsCompressor"),
+        ("/static/piano.js", "setPreferFlats"),
+        ("/static/app.js", "isOctaveCheckPending"),
     ):
         asset = client.get(path)
         assert asset.status_code == 200, f"Failed to serve {path}"
