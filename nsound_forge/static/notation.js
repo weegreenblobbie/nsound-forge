@@ -43,6 +43,7 @@
       keys: keys.slice(),
       duration,
       clef,
+      autoStem: true,
     });
     return styleNote(note, color);
   }
@@ -187,8 +188,8 @@
   function renderSingleStaff(VF, context, width, clef, options) {
     const keySig = options.keySignature || "C";
     const preferFlats = Boolean(options.preferFlats) || FLAT_KEYS.has(keySig);
-    const stave = new VF.Stave(4, 2, width - 8, {
-      spaceAboveStaffLn: 2,
+    const stave = new VF.Stave(4, 4, width - 8, {
+      spaceAboveStaffLn: 2.5,
       spaceBelowStaffLn: 2,
     });
     stave.addClef(clef);
@@ -423,10 +424,10 @@
 
     const clef = options.clef || "treble";
     const isGrand = clef === "grand";
-    // Compact viewBox (380x108) eliminates blank top padding and matches the
-    // 172x108 side hint staves' vertical scale 1:1 (380 / 172 = 2.21).
+    // Compact viewBox (380x116) gives headroom for high treble notes (E5-G5)
+    // and matches the 172x116 side hint staves' vertical scale 1:1 (380 / 172 = 2.21).
     const width = 380;
-    const height = isGrand ? 220 : 108;
+    const height = isGrand ? 226 : 116;
 
     const renderer = new VF.Renderer(container, VF.Renderer.Backends.SVG);
     renderer.resize(width, height);
@@ -462,16 +463,16 @@
       (HINT_REFERENCE[resolvedClef] && HINT_REFERENCE[resolvedClef][mode]) || [];
     if (entries.length === 0) return;
 
-    // 172x108 matches the central 380x108 staff (380/172 = 2.21) so all 5 staff
+    // 172x116 matches the central 380x116 staff (380/172 = 2.21) so all 5 staff
     // lines align horizontally across left, center, and right columns.
     const width = 172;
-    const height = 108;
+    const height = 116;
     const renderer = new VF.Renderer(container, VF.Renderer.Backends.SVG);
     renderer.resize(width, height);
     const context = renderer.getContext();
 
-    const stave = new VF.Stave(4, 2, width - 8, {
-      spaceAboveStaffLn: 2,
+    const stave = new VF.Stave(4, 4, width - 8, {
+      spaceAboveStaffLn: 2.5,
       spaceBelowStaffLn: 2,
     }).addClef(resolvedClef);
     stave.setContext(context).draw();
