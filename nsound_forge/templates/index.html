@@ -191,6 +191,14 @@
               <option value="6">Tier 6 &mdash; Post-Tonal &amp; Mastery</option>
             </select>
           </label>
+          <label class="field-group">
+            <span class="field-label">Staff / Clef</span>
+            <select id="bench-clef-select" class="field-select">
+              <option value="treble">Treble Clef (C4 &ndash; G5)</option>
+              <option value="bass">Bass Clef (G2 &ndash; C4)</option>
+              <option value="all">All Staves (Treble + Bass)</option>
+            </select>
+          </label>
         </div>
 
         <div class="bench-actions">
@@ -256,6 +264,7 @@
               Respond on MIDI or tap keys below.
             </span>
             <div class="piano-controls">
+              <span id="bench-piano-sync-badge" class="piano-sync-badge unsynced">MIDI Unsynced</span>
               <button id="btn-bench-oct-down" class="btn btn-ghost btn-sm" type="button">Oct &minus;</button>
               <span id="bench-piano-range" class="piano-range-label">C4 &ndash; C6</span>
               <button id="btn-bench-oct-up" class="btn btn-ghost btn-sm" type="button">Oct +</button>
@@ -462,6 +471,7 @@
 
       <div class="remap-actions">
         <button id="btn-remap-reset" class="btn btn-ghost btn-sm" type="button">Reset Keys</button>
+        <button id="btn-remap-continue" class="btn btn-primary btn-sm" type="button" hidden>Start Practicing (Enable Sound)</button>
         <button id="btn-remap-skip" class="btn btn-ghost btn-sm" type="button">Use On-Screen Piano</button>
       </div>
     </div>

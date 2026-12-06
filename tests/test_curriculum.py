@@ -107,6 +107,17 @@ def test_tier1_required_musical_content() -> None:
     assert by_id["t1:sight:triad:g_major"].payload["notes"] == [67, 71, 74]
     assert by_id["t1:sight:triad:f_major"].payload["notes"] == [65, 69, 72]
     assert by_id["t1:ear:triad:c_minor"].payload["notes"] == [60, 63, 67]
+    for slug, expected_notes in (
+        ("c_major", [60, 64, 67]),
+        ("g_major", [67, 71, 74]),
+        ("f_major", [65, 69, 72]),
+    ):
+        spelling_item = by_id[f"t1:harmony:triad_spelling:{slug}"]
+        assert spelling_item.exercise_type == "visual_midi"
+        assert spelling_item.payload["notes"] == expected_notes
+        assert spelling_item.payload["sequential"] is False
+        assert spelling_item.payload["hide_notation_before_answer"] is True
+        assert spelling_item.payload["hide_audio_until_answered"] is True
     for item in items:
         if item.payload.get("category") in {"basic_triad", "triad_quality", "triad_spelling"}:
             assert item.payload["key"] == "C", f"Standalone triad {item.id} should not set key signature"

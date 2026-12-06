@@ -331,6 +331,7 @@ def create_app(db_path: str | Path | None = None) -> Flask:
 
         tier = body.get("tier")
         track = body.get("track")
+        clef_raw = body.get("clef", "all")
         if isinstance(tier, bool) or not isinstance(tier, int) or tier < 1 or tier > MAX_TIER:
             return jsonify({"error": f"'tier' must be an integer in [1, {MAX_TIER}]"}), 400
         if not isinstance(track, str) or track.strip().lower() not in TRACKS:
@@ -344,19 +345,40 @@ def create_app(db_path: str | Path | None = None) -> Flask:
                 ),
                 400,
             )
+        if not isinstance(clef_raw, str) or clef_raw.strip().lower() not in (
+            "all",
+            "treble",
+            "bass",
+            "grand",
+        ):
+            return (
+                jsonify(
+                    {
+                        "error": "'clef' must be one of all, treble, bass, grand"
+                    }
+                ),
+                400,
+            )
         track_clean = track.strip().lower()
+        clef_clean = clef_raw.strip().lower()
 
         pool = [
             item
             for item in db.get_items(max_tier=tier, track=track_clean)
             if item["tier"] == tier
+            and (
+                clef_clean == "all"
+                or str(item["payload"].get("clef") or "treble").lower() == clef_clean
+            )
         ]
         if not pool:
+            clef_suffix = "" if clef_clean == "all" else f", {clef_clean} clef"
             return (
                 jsonify(
                     {
                         "error": (
-                            f"No exercises available yet for Tier {tier} ({track_clean})"
+                            f"No exercises available yet for Tier {tier} "
+                            f"({track_clean}{clef_suffix})"
                         )
                     }
                 ),
@@ -368,6 +390,7 @@ def create_app(db_path: str | Path | None = None) -> Flask:
             {
                 "tier": tier,
                 "track": track_clean,
+                "clef": clef_clean,
                 "duration_s": 60,
                 "target_crpm": BENCHMARK_TARGET_CRPM,
                 "target_accuracy": BENCHMARK_UNLOCK_ACCURACY,

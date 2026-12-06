@@ -91,6 +91,8 @@
     remapRequiredHigh: 79,
     remapFirstMidi: null,
     remapCloseTimer: null,
+    remapOnComplete: null,
+    remapReadyToContinue: false,
     remapSkippedForSession: false,
     chordWindowMs: DEFAULT_CHORD_WINDOW_MS,
     terminologyMap: new Map(),
@@ -188,6 +190,7 @@
     dom.remapValHigh = document.getElementById("remap-val-high");
     dom.remapStatus = document.getElementById("remap-status");
     dom.btnRemapReset = document.getElementById("btn-remap-reset");
+    dom.btnRemapContinue = document.getElementById("btn-remap-continue");
     dom.btnRemapSkip = document.getElementById("btn-remap-skip");
 
     dom.skillsGrid = document.getElementById("skills-grid");
@@ -220,6 +223,7 @@
     dom.benchResults = document.getElementById("bench-results");
     dom.benchTrackSelect = document.getElementById("bench-track-select");
     dom.benchTierSelect = document.getElementById("bench-tier-select");
+    dom.benchClefSelect = document.getElementById("bench-clef-select");
     dom.btnBenchStart = document.getElementById("btn-bench-start");
     dom.benchSetupError = document.getElementById("bench-setup-error");
     dom.benchTimer = document.getElementById("bench-timer");
@@ -237,6 +241,7 @@
     dom.benchPianoSection = document.getElementById("bench-piano-section");
     dom.benchPianoInstruction = document.getElementById("bench-piano-instruction");
     dom.benchPianoContainer = document.getElementById("bench-piano-container");
+    dom.benchPianoSyncBadge = document.getElementById("bench-piano-sync-badge");
     dom.benchPianoRange = document.getElementById("bench-piano-range");
     dom.btnBenchOctDown = document.getElementById("btn-bench-oct-down");
     dom.btnBenchOctUp = document.getElementById("btn-bench-oct-up");
@@ -253,6 +258,10 @@
   /* ---- Navigation ---- */
 
   function switchView(viewName) {
+    if (state.remapOpen) {
+      state.remapOnComplete = null;
+      closeOctaveRemapModal();
+    }
     if (state.bench.running && viewName !== "benchmark") {
       abortBenchmark();
     }
@@ -265,6 +274,9 @@
     Object.entries(dom.viewPanels).forEach(([name, panel]) => {
       panel.hidden = name !== viewName;
     });
+    if (viewName === "practice" && state.currentItem) {
+      ensurePianoSyncedForItem(state.currentItem);
+    }
     if (viewName === "skills" || viewName === "stats") {
       fetchStats();
     }
@@ -374,8 +386,31 @@
     });
   }
 
+  function isAudioLockedForItem(item) {
+    return Boolean(
+      item &&
+        item.payload &&
+        item.payload.hide_audio_until_answered &&
+        !state.submitted &&
+        !state.completed
+    );
+  }
+
+  function updatePlayAudioButton(item) {
+    if (!dom.btnPlayAudio) return;
+    const locked = isAudioLockedForItem(item);
+    dom.btnPlayAudio.disabled = locked;
+    dom.btnPlayAudio.title = locked ? "Audio unlocks after you answer" : "";
+  }
+
   function playCurrentAudio() {
     if (!state.currentItem || !state.currentItem.payload.audio_url) return;
+    if (isAudioLockedForItem(state.currentItem)) {
+      if (dom.audioHint) {
+        dom.audioHint.textContent = "Audio unlocks after you answer.";
+      }
+      return;
+    }
     dom.audioHint.textContent = "Playing...";
     playPromptUrl(state.currentItem.payload.audio_url, (msg) => {
       dom.audioHint.textContent = msg;
@@ -405,6 +440,12 @@
         state.audioCtx = ctx;
         state.masterGain = masterGain;
         state.masterCompressor = compressor;
+
+        ctx.onstatechange = () => {
+          if (ctx.state === "running") {
+            clearAudioLockedNotice();
+          }
+        };
       }
     }
     if (state.audioCtx && state.audioCtx.state === "suspended") {
@@ -413,13 +454,35 @@
     return state.audioCtx;
   }
 
+  function showAudioLockedNotice() {
+    if (!dom.audioHint) return;
+    dom.audioHint.textContent = "Click anywhere once to enable MIDI sound.";
+    dom.audioHint.classList.add("audio-locked");
+  }
+
+  function clearAudioLockedNotice() {
+    if (!dom.audioHint) return;
+    if (dom.audioHint.classList.contains("audio-locked")) {
+      dom.audioHint.classList.remove("audio-locked");
+      dom.audioHint.textContent = "";
+    }
+  }
+
   function unlockAudioContext() {
     const ctx = getAudioContext();
-    if (ctx && ctx.state === "running" && dom.audioHint) {
-      if (dom.audioHint.textContent.includes("unlock MIDI audio")) {
-        dom.audioHint.textContent = "";
-      }
+    if (!ctx) return;
+    if (ctx.state === "running") {
+      clearAudioLockedNotice();
+      return;
     }
+    ctx
+      .resume()
+      .then(() => {
+        if (ctx.state === "running") {
+          clearAudioLockedNotice();
+        }
+      })
+      .catch(() => {});
   }
 
   function midiToFreq(midi) {
@@ -528,15 +591,11 @@
 
     if (ctx.state === "suspended") {
       const requestedAt = performance.now();
-      if (dom.audioHint) {
-        dom.audioHint.textContent = "Click anywhere once to unlock MIDI audio.";
-      }
+      showAudioLockedNotice();
       ctx
         .resume()
         .then(() => {
-          if (dom.audioHint && dom.audioHint.textContent.includes("unlock MIDI audio")) {
-            dom.audioHint.textContent = "";
-          }
+          clearAudioLockedNotice();
           if (
             performance.now() - requestedAt < 500 &&
             (state.heldNotes.has(midi) || state.pointerNotes.has(midi))
@@ -744,6 +803,7 @@
   /* ---- Exercise Rendering & Evaluation ---- */
 
   function shouldHideNotationBeforeAnswer(item) {
+    if (item.payload && item.payload.hide_notation_before_answer) return true;
     if (item.exercise_type === "audio_midi") return true;
     if (item.exercise_type === "audio_mc") {
       return item.track === "ear" || item.track === "rhythm";
@@ -876,6 +936,14 @@
       !state.submitted && !state.completed && shouldHideNotationBeforeAnswer(item);
     dom.notationMask.hidden = !hidden;
     dom.notationContainer.hidden = hidden;
+    if (hidden) {
+      const maskParagraph = dom.notationMask.querySelector("p");
+      if (maskParagraph) {
+        maskParagraph.textContent = item.payload.hide_audio_until_answered
+          ? "Play from memory \u2014 staff & audio reveal after you answer."
+          : "Listen first \u2014 staff notation reveals after you answer.";
+      }
+    }
 
     if (hidden) {
       dom.notationContainer.innerHTML = "";
@@ -973,7 +1041,7 @@
 
     if (isChordExercise(item)) {
       dom.pianoInstruction.textContent =
-        `Play all ${item.payload.notes.length} notes together on MIDI, or tap ${item.payload.notes.length} keys on the piano.`;
+        `Play all ${item.payload.notes.length} notes together on MIDI, or click ${item.payload.notes.length} keys one at a time (lowest to highest) on the on-screen piano.`;
     } else if (isSequentialExercise(item)) {
       dom.pianoInstruction.textContent =
         `Play the ${item.payload.notes.length} notes in order (MIDI or on-screen piano).`;
@@ -1014,21 +1082,26 @@
 
   function updatePianoSyncUi() {
     const synced = Boolean(state.pianoSynced && state.syncedMidiRange);
+    const badgeClass = synced ? "piano-sync-badge synced" : "piano-sync-badge unsynced";
+    const badgeText = synced
+      ? `MIDI Synced: ${formatMidiName(state.syncedMidiRange.low)}\u2013${formatMidiName(state.syncedMidiRange.high)}`
+      : "MIDI Unsynced";
+
     if (dom.pianoSyncBadge) {
-      if (synced) {
-        const { low, high } = state.syncedMidiRange;
-        dom.pianoSyncBadge.className = "piano-sync-badge synced";
-        dom.pianoSyncBadge.textContent =
-          `MIDI Synced: ${formatMidiName(low)}\u2013${formatMidiName(high)}`;
-      } else {
-        dom.pianoSyncBadge.className = "piano-sync-badge unsynced";
-        dom.pianoSyncBadge.textContent = "MIDI Unsynced";
-      }
+      dom.pianoSyncBadge.className = badgeClass;
+      dom.pianoSyncBadge.textContent = badgeText;
+    }
+    if (dom.benchPianoSyncBadge) {
+      dom.benchPianoSyncBadge.className = badgeClass;
+      dom.benchPianoSyncBadge.textContent = badgeText;
     }
     // Hide manual Oct -/+ buttons while synced so the on-screen keyboard cannot drift from MIDI.
     if (dom.btnOctaveDown) dom.btnOctaveDown.hidden = synced;
     if (dom.btnOctaveUp) dom.btnOctaveUp.hidden = synced;
     if (dom.pianoRangeLabel) dom.pianoRangeLabel.hidden = synced;
+    if (dom.btnBenchOctDown) dom.btnBenchOctDown.hidden = synced;
+    if (dom.btnBenchOctUp) dom.btnBenchOctUp.hidden = synced;
+    if (dom.benchPianoRange) dom.benchPianoRange.hidden = synced;
   }
 
   function requiredMidiRangeForItem(item) {
@@ -1073,9 +1146,11 @@
     stopPromptAudio();
 
     state.remapOpen = true;
+    state.remapReadyToContinue = false;
     state.remapTargetClef = targetClef || "treble";
     state.remapRequiredLow = requiredLow;
     state.remapRequiredHigh = requiredHigh;
+    if (dom.btnRemapContinue) dom.btnRemapContinue.hidden = true;
 
     const clefLabel = CLEF_LABELS[state.remapTargetClef] || "Treble Clef";
     if (dom.remapTitle) {
@@ -1107,9 +1182,30 @@
       state.remapCloseTimer = null;
     }
     state.remapOpen = false;
+    state.remapReadyToContinue = false;
     state.remapFirstMidi = null;
+    if (dom.btnRemapContinue) dom.btnRemapContinue.hidden = true;
     if (dom.remapModal) {
       dom.remapModal.hidden = true;
+    }
+  }
+
+  function finishOctaveRemap() {
+    const onDone = state.remapOnComplete;
+    state.remapOnComplete = null;
+    closeOctaveRemapModal();
+    if (onDone) {
+      onDone();
+      return;
+    }
+    const item = state.currentItem;
+    if (
+      item &&
+      dom.autoplayToggle &&
+      dom.autoplayToggle.checked &&
+      (item.exercise_type === "audio_midi" || item.exercise_type === "audio_mc")
+    ) {
+      playCurrentAudio();
     }
   }
 
@@ -1148,6 +1244,14 @@
   }
 
   function handleRemapMidiPress(midi) {
+    if (state.remapReadyToContinue) {
+      setRemapStatus(
+        "ok",
+        "Synced! Click \"Start Practicing (Enable Sound)\" or press Enter once to unlock browser audio."
+      );
+      return;
+    }
+
     if (state.remapFirstMidi === null) {
       state.remapFirstMidi = midi;
       if (dom.remapStepLow) {
@@ -1188,9 +1292,14 @@
     if (dom.remapValHigh) dom.remapValHigh.textContent = formatMidiName(high);
 
     const expectedNotes =
-      (state.currentItem && state.currentItem.payload && state.currentItem.payload.notes) || [];
+      state.activeView === "practice" &&
+      state.currentItem &&
+      state.currentItem.payload &&
+      state.currentItem.payload.notes
+        ? state.currentItem.payload.notes
+        : [];
     const reqSpan = state.remapRequiredHigh - state.remapRequiredLow;
-    // Fallback for tiny controllers with fewer keys than the full clef span.
+    // Fallback for tiny controllers during single-exercise practice.
     const checkLow =
       high - low < reqSpan && expectedNotes.length > 0
         ? Math.min(...expectedNotes)
@@ -1203,6 +1312,16 @@
     const rangeLabel = `${formatMidiName(low)}\u2013${formatMidiName(high)}`;
     const needLabel = `${formatMidiName(checkLow)}\u2013${formatMidiName(checkHigh)}`;
     const clefLabel = CLEF_LABELS[state.remapTargetClef] || "Treble Clef";
+
+    if (high - low < checkHigh - checkLow) {
+      state.pianoSynced = false;
+      updatePianoSyncUi();
+      setRemapStatus(
+        "adjust",
+        `Detected ${rangeLabel} (${keyCount} keys), which is narrower than ${clefLabel} (${needLabel}). Choose Treble Clef or Bass Clef instead.`
+      );
+      return;
+    }
 
     if (checkHigh > high) {
       const octavesUp = Math.ceil((checkHigh - high) / 12);
@@ -1257,23 +1376,27 @@
     state.promptStartedAt = performance.now();
     updatePianoSyncUi();
 
+    const ctx = getAudioContext();
+    const audioLocked = Boolean(ctx && ctx.state === "suspended");
+    if (audioLocked && dom.btnRemapContinue) {
+      // Browser autoplay policy does not treat Web MIDI events as a user gesture;
+      // one click or Enter press here unlocks Web Audio so the first MIDI note sounds.
+      state.remapReadyToContinue = true;
+      dom.btnRemapContinue.hidden = false;
+      dom.btnRemapContinue.focus();
+      setRemapStatus(
+        "ok",
+        `Synced to ${rangeLabel} (${keyCount} keys)! Click "Start Practicing (Enable Sound)" or press Enter once to unlock audio.`
+      );
+      return;
+    }
+
     setRemapStatus(
       "ok",
       `Synced to ${rangeLabel} (${keyCount} keys) \u2014 on-screen piano now matches your MIDI keyboard!`
     );
 
-    state.remapCloseTimer = setTimeout(() => {
-      closeOctaveRemapModal();
-      const item = state.currentItem;
-      if (
-        item &&
-        dom.autoplayToggle &&
-        dom.autoplayToggle.checked &&
-        (item.exercise_type === "audio_midi" || item.exercise_type === "audio_mc")
-      ) {
-        playCurrentAudio();
-      }
-    }, 450);
+    state.remapCloseTimer = setTimeout(finishOctaveRemap, 450);
   }
 
   function handleNoteInput(midi, source) {
@@ -1370,6 +1493,7 @@
     const expected = item.payload.notes.slice().sort((a, b) => a - b);
     const played = Array.from(state.chordBuffer).sort((a, b) => a - b);
     state.chordBuffer.clear();
+    if (state.piano) state.piano.highlightSelected(state.chordBuffer);
 
     if (arraysEqual(expected, played)) {
       completeExercise(true, { notes: played }, played);
@@ -1432,6 +1556,7 @@
     const responseMs = Math.max(0, Math.round(performance.now() - state.promptStartedAt));
     const wasFirstSubmission = !state.submitted;
     submitReviewOnce(false, responseMs, userInput);
+    updatePlayAudioButton(item);
 
     renderNotation("wrong", playedMidi);
     if (state.piano && !dom.pianoSection.hidden) {
@@ -1482,6 +1607,7 @@
     const responseMs = Math.max(0, Math.round(performance.now() - state.promptStartedAt));
     const hadPriorMistake = state.submitted;
     submitReviewOnce(correct, responseMs, userInput);
+    updatePlayAudioButton(item);
 
     renderNotation(correct ? "correct" : "wrong", playedMidi);
     if (state.piano) {
@@ -1692,9 +1818,11 @@
         const stgTitle = data.item.payload.stage_title || `Stage ${stg}`;
         dom.badgeStage.textContent = `Stage ${stg}: ${stgTitle}`;
       }
-      dom.badgeMode.textContent =
-        MODE_LABELS[data.item.exercise_type] || data.item.exercise_type;
+      dom.badgeMode.textContent = data.item.payload.hide_audio_until_answered
+        ? "Recall \u2192 MIDI"
+        : MODE_LABELS[data.item.exercise_type] || data.item.exercise_type;
       renderPromptWithTerms(dom.exercisePrompt, data.item.payload.prompt);
+      updatePlayAudioButton(data.item);
 
       renderNotation("pending", []);
       renderMultipleChoice(data.item);
@@ -1703,6 +1831,7 @@
 
       const shouldAutoPlay =
         !state.remapOpen &&
+        !isAudioLockedForItem(data.item) &&
         dom.autoplayToggle.checked &&
         (data.item.exercise_type === "audio_midi" ||
           data.item.exercise_type === "audio_mc");
@@ -2286,7 +2415,7 @@
 
   function playBenchmarkAudio() {
     const item = state.bench.currentItem;
-    if (!item || !item.payload.audio_url) return;
+    if (!item || !item.payload.audio_url || item.payload.hide_audio_until_answered) return;
     playPromptUrl(item.payload.audio_url);
   }
 
@@ -2311,16 +2440,59 @@
     }
   }
 
+  function requiredMidiRangeForPool(clef, items) {
+    const resolvedClef = clef === "all" ? "grand" : (clef || "treble");
+    const clefRange = CLEF_PLAYABLE_RANGE[resolvedClef] || CLEF_PLAYABLE_RANGE.treble;
+    let low = clefRange.low;
+    let high = clefRange.high;
+    (items || []).forEach((item) => {
+      const notes = (item && item.payload && item.payload.notes) || [];
+      if (notes.length > 0) {
+        low = Math.min(low, Math.min(...notes));
+        high = Math.max(high, Math.max(...notes));
+      }
+    });
+    return { low, high, clef: resolvedClef };
+  }
+
+  function beginBenchmarkRun(data) {
+    clearBenchTimers();
+    state.bench.running = true;
+    state.bench.tier = data.tier;
+    state.bench.track = data.track;
+    state.bench.durationMs = (data.duration_s || 60) * 1000;
+    state.bench.pool = data.items || [];
+    state.bench.index = 0;
+    state.bench.correct = 0;
+    state.bench.wrong = 0;
+    state.bench.stepIndex = 0;
+    state.bench.chordBuffer.clear();
+    state.bench.startedAt = performance.now();
+    state.bench.endsAt = state.bench.startedAt + state.bench.durationMs;
+
+    dom.benchSetup.hidden = true;
+    dom.benchResults.hidden = true;
+    dom.benchActive.hidden = false;
+    dom.benchFlash.textContent = "";
+    dom.benchFlash.className = "bench-flash";
+
+    updatePianoSyncUi();
+    updateBenchmarkHud();
+    state.bench.timerId = setInterval(updateBenchmarkHud, 100);
+    loadBenchmarkItem();
+  }
+
   async function startBenchmark() {
     dom.benchSetupError.textContent = "";
     const tier = Number.parseInt(dom.benchTierSelect.value, 10);
     const track = dom.benchTrackSelect.value;
+    const clef = dom.benchClefSelect ? dom.benchClefSelect.value : "treble";
 
     try {
       const resp = await fetch("/api/benchmark/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tier, track }),
+        body: JSON.stringify({ tier, track, clef }),
       });
       const data = await resp.json();
       if (!resp.ok) {
@@ -2329,29 +2501,31 @@
         return;
       }
 
-      clearBenchTimers();
-      state.bench.running = true;
-      state.bench.tier = data.tier;
-      state.bench.track = data.track;
-      state.bench.durationMs = (data.duration_s || 60) * 1000;
-      state.bench.pool = data.items || [];
-      state.bench.index = 0;
-      state.bench.correct = 0;
-      state.bench.wrong = 0;
-      state.bench.stepIndex = 0;
-      state.bench.chordBuffer.clear();
-      state.bench.startedAt = performance.now();
-      state.bench.endsAt = state.bench.startedAt + state.bench.durationMs;
+      const items = data.items || [];
+      const req = requiredMidiRangeForPool(data.clef || clef, items);
+      const needsSync =
+        Boolean(state.activeMidiInput) &&
+        !state.remapSkippedForSession &&
+        (!state.pianoSynced ||
+          !state.syncedMidiRange ||
+          state.syncedMidiRange.low > req.low ||
+          state.syncedMidiRange.high < req.high);
 
-      dom.benchSetup.hidden = true;
-      dom.benchResults.hidden = true;
-      dom.benchActive.hidden = false;
-      dom.benchFlash.textContent = "";
-      dom.benchFlash.className = "bench-flash";
+      if (needsSync) {
+        state.pianoSynced = false;
+        updatePianoSyncUi();
+        state.remapOnComplete = () => beginBenchmarkRun(data);
+        const clefLabel = CLEF_LABELS[req.clef] || "Treble Clef";
+        openOctaveRemapModal(
+          req.clef,
+          req.low,
+          req.high,
+          `Before starting the 60s Benchmark (${clefLabel}): press your lowest and highest MIDI keys so every benchmark note fits without shifting octaves.`
+        );
+        return;
+      }
 
-      updateBenchmarkHud();
-      state.bench.timerId = setInterval(updateBenchmarkHud, 100);
-      loadBenchmarkItem();
+      beginBenchmarkRun(data);
     } catch {
       dom.benchSetupError.textContent = "Network error starting benchmark.";
     }
@@ -2379,7 +2553,16 @@
     const hideNotation = shouldHideNotationBeforeAnswer(item);
     dom.benchNotationMask.hidden = !hideNotation;
     dom.benchNotationContainer.hidden = hideNotation;
+    if (dom.btnBenchPlay) {
+      dom.btnBenchPlay.disabled = Boolean(item.payload.hide_audio_until_answered);
+    }
     if (hideNotation) {
+      const benchMaskP = dom.benchNotationMask.querySelector("p");
+      if (benchMaskP) {
+        benchMaskP.textContent = item.payload.hide_audio_until_answered
+          ? "Play from memory \u2014 no audio or notation hints!"
+          : "Audio-only benchmark prompt \u2014 listen and respond!";
+      }
       dom.benchNotationContainer.innerHTML = "";
     } else if (window.NsoundNotation) {
       const renderSequential =
@@ -2449,7 +2632,10 @@
       }
     }
 
-    if (item.exercise_type === "audio_midi" || item.exercise_type === "audio_mc") {
+    if (
+      !item.payload.hide_audio_until_answered &&
+      (item.exercise_type === "audio_midi" || item.exercise_type === "audio_mc")
+    ) {
       playBenchmarkAudio();
     }
   }
@@ -2622,6 +2808,7 @@
 
   function wireEvents() {
     document.addEventListener("pointerdown", unlockAudioContext, { passive: true });
+    document.addEventListener("click", unlockAudioContext, { passive: true });
     document.addEventListener("keydown", unlockAudioContext, { passive: true });
     window.addEventListener("blur", stopAllLiveNotes);
 
@@ -2677,14 +2864,27 @@
     }
     if (dom.btnRemapReset) {
       dom.btnRemapReset.addEventListener("click", () => {
+        state.remapReadyToContinue = false;
+        if (dom.btnRemapContinue) dom.btnRemapContinue.hidden = true;
         resetRemapStepsUi();
         setRemapStatus("", "Keys reset \u2014 press your LOWEST MIDI key, then your HIGHEST MIDI key.");
       });
     }
+    if (dom.btnRemapContinue) {
+      dom.btnRemapContinue.addEventListener("click", () => {
+        unlockAudioContext();
+        finishOctaveRemap();
+      });
+    }
     if (dom.btnRemapSkip) {
       dom.btnRemapSkip.addEventListener("click", () => {
+        const onDone = state.remapOnComplete;
+        state.remapOnComplete = null;
         state.remapSkippedForSession = true;
         closeOctaveRemapModal();
+        if (onDone) {
+          onDone();
+        }
       });
     }
 
@@ -2773,7 +2973,17 @@
     }
 
     document.addEventListener("keydown", (event) => {
-      if (state.remapOpen) return;
+      if (state.remapOpen) {
+        if (
+          state.remapReadyToContinue &&
+          (event.code === "Enter" || event.code === "Space")
+        ) {
+          event.preventDefault();
+          unlockAudioContext();
+          finishOctaveRemap();
+        }
+        return;
+      }
       if (event.target && ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName)) {
         return;
       }

@@ -385,6 +385,12 @@ body {
   transform: scale(0.98);
 }
 
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+
 .btn-primary {
   background: var(--primary);
   color: #fff;
@@ -437,6 +443,15 @@ kbd {
 .audio-hint {
   font-size: 0.85rem;
   color: var(--muted);
+}
+
+.audio-hint.audio-locked {
+  background: #fef3c7;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  font-weight: 600;
+  padding: 0.25rem 0.6rem;
+  border-radius: 6px;
 }
 
 /* Notation Stage */

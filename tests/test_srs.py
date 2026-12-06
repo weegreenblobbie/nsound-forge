@@ -290,12 +290,33 @@ def test_benchmark_start_finish_and_tier_unlock(tmp_path: Path) -> None:
     start_data = start_resp.get_json()
     assert start_data["duration_s"] == 60
     assert start_data["target_crpm"] == 20
+    assert start_data["clef"] == "all"
     assert len(start_data["items"]) >= 15
     assert all(i["tier"] == 1 and i["track"] == "sight" for i in start_data["items"])
+
+    # Clef-filtered benchmark pools (treble vs bass vs invalid clef).
+    treble_resp = client.post(
+        "/api/benchmark/start", json={"tier": 1, "track": "sight", "clef": "treble"}
+    )
+    assert treble_resp.status_code == 200
+    treble_data = treble_resp.get_json()
+    assert treble_data["clef"] == "treble"
+    assert len(treble_data["items"]) >= 8
+    assert all(i["payload"]["clef"] == "treble" for i in treble_data["items"])
+
+    bass_resp = client.post(
+        "/api/benchmark/start", json={"tier": 1, "track": "sight", "clef": "bass"}
+    )
+    assert bass_resp.status_code == 200
+    bass_data = bass_resp.get_json()
+    assert bass_data["clef"] == "bass"
+    assert len(bass_data["items"]) >= 4
+    assert all(i["payload"]["clef"] == "bass" for i in bass_data["items"])
 
     # Invalid start requests & unpopulated Tier 2.
     assert client.post("/api/benchmark/start", json={"tier": 9, "track": "sight"}).status_code == 400
     assert client.post("/api/benchmark/start", json={"tier": 1, "track": "bogus"}).status_code == 400
+    assert client.post("/api/benchmark/start", json={"tier": 1, "track": "sight", "clef": "alto"}).status_code == 400
     assert client.post("/api/benchmark/start", json={"tier": 2, "track": "sight"}).status_code == 404
 
     # 1. Too slow (15 CRPM, 93.75% acc) -> does not unlock Tier 2.

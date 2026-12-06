@@ -22,6 +22,8 @@ def test_index_html_and_static_assets_served() -> None:
     assert "NsoundForge" in html
     assert "vexflow@5.0.0" in html
     assert "bench-timer" in html
+    assert "bench-clef-select" in html
+    assert "bench-piano-sync-badge" in html
     assert "daily-goal-form" in html
     assert "chord-window-form" in html
     assert "activity-chart" in html
@@ -34,6 +36,7 @@ def test_index_html_and_static_assets_served() -> None:
     assert "hint-lines-caption" in html
     assert "octave-remap-modal" in html
     assert "btn-octave-remap" in html
+    assert "btn-remap-continue" in html
     assert "piano-sync-badge" in html
     assert "/static/style.css" in html
     assert "/static/notation.js" in html

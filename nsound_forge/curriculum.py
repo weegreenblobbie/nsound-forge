@@ -568,14 +568,13 @@ def _tier1_harmony_items() -> list[CurriculumItem]:
             )
         )
 
-    # 3. Basic major triad spelling (C, G, F)
-    triad_spelling_choices = ["C - E - G", "G - B - D", "F - A - C"]
+    # 3. Basic major triad spelling (C, G, F) — active recall on MIDI / piano
     triad_spelling_specs = [
-        ("C", 60, "C - E - G", "Triad Spelling: C Major"),
-        ("G", 67, "G - B - D", "Triad Spelling: G Major"),
-        ("F", 65, "F - A - C", "Triad Spelling: F Major"),
+        ("C", 60, "C - E - G"),
+        ("G", 67, "G - B - D"),
+        ("F", 65, "F - A - C"),
     ]
-    for key_name, tonic, answer, label in triad_spelling_specs:
+    for key_name, tonic, spelling in triad_spelling_specs:
         notes = [tonic + iv for iv in MAJOR_TRIAD_INTERVALS]
         notes_csv = ",".join(str(n) for n in notes)
         items.append(
@@ -583,19 +582,20 @@ def _tier1_harmony_items() -> list[CurriculumItem]:
                 id=f"t1:harmony:triad_spelling:{key_name.lower()}_major",
                 tier=1,
                 track="harmony",
-                exercise_type="audio_mc",
+                exercise_type="visual_midi",
                 payload={
                     "stage": 2,
                     "stage_title": "Key Signatures & Triad Spelling",
                     "category": "triad_spelling",
-                    "prompt": f"Select the notes that spell a {key_name} Major triad",
-                    "label": label,
+                    "prompt": f"Play the notes that spell a {key_name} Major triad",
+                    "label": f"Triad Spelling: {key_name} Major ({spelling})",
                     "clef": "treble",
                     "key": "C",
                     "notes": notes,
                     "vex_notes": [midi_to_vexflow(n) for n in notes],
-                    "choices": triad_spelling_choices,
-                    "answer": answer,
+                    "sequential": False,
+                    "hide_notation_before_answer": True,
+                    "hide_audio_until_answered": True,
                     "audio_url": _audio_url(
                         "chord", notes_csv, duration=1.4, arpeggiate_ms=90
                     ),
