@@ -149,6 +149,22 @@ def create_app(db_path: str | Path | None = None) -> Flask:
                 400,
             )
 
+        preferred_clef = request.args.get("preferred_clef", "").strip().lower() or None
+        if preferred_clef is not None and preferred_clef not in ("treble", "bass", "grand"):
+            preferred_clef = None
+
+        midi_range: tuple[int, int] | None = None
+        midi_low_raw = request.args.get("midi_low", "").strip()
+        midi_high_raw = request.args.get("midi_high", "").strip()
+        if midi_low_raw and midi_high_raw:
+            try:
+                low_val = int(midi_low_raw)
+                high_val = int(midi_high_raw)
+                if 0 <= low_val < high_val <= 127:
+                    midi_range = (low_val, high_val)
+            except ValueError:
+                midi_range = None
+
         now = utc_now()
         unlocked = db.get_unlocked_tiers()
         unlocked_stages = db.get_unlocked_stages(unlocked_tiers=unlocked)
@@ -184,6 +200,8 @@ def create_app(db_path: str | Path | None = None) -> Flask:
             upcoming_candidates=upcoming_items,
             recent_tracks=recent_tracks,
             recent_item_ids=recent_ids,
+            preferred_clef=preferred_clef,
+            midi_range=midi_range,
         )
         if selection is None:
             return jsonify({"error": "No curriculum items available"}), 404

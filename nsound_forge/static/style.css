@@ -506,7 +506,7 @@ kbd {
 
 .hint-staff-svg {
   width: 100%;
-  aspect-ratio: 172 / 116;
+  aspect-ratio: 172 / 128;
   visibility: hidden;
 }
 
@@ -715,7 +715,7 @@ kbd {
   position: relative;
   display: flex;
   height: 168px;
-  min-width: 520px;
+  min-width: 480px;
   user-select: none;
   touch-action: none;
   border-radius: 8px;
@@ -877,6 +877,146 @@ kbd {
   background: var(--success-bg);
   border-color: #86efac;
   color: #14532d;
+}
+
+.piano-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.piano-sync-badge.synced {
+  background: var(--success-bg);
+  color: #14532d;
+  border: 1px solid #86efac;
+}
+
+.piano-sync-badge.unsynced {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+
+/* Explicit MIDI Octave Remap Modal */
+.remap-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(15, 23, 42, 0.58);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.remap-modal-card {
+  width: 100%;
+  max-width: 500px;
+  background: var(--bg-card);
+  border-radius: 14px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.35);
+  padding: 1.35rem 1.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.remap-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.remap-title {
+  margin: 0;
+  font-size: 1.18rem;
+  color: var(--text);
+}
+
+.remap-reason {
+  margin: 0.25rem 0 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.remap-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.remap-step {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.remap-step.active {
+  border-color: var(--primary);
+  background: #eff6ff;
+}
+
+.remap-step.done {
+  border-color: #86efac;
+  background: var(--success-bg);
+}
+
+.remap-step-num {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  color: #1e293b;
+  font-weight: 800;
+  font-size: 0.82rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.remap-step.active .remap-step-num {
+  background: var(--primary);
+  color: #fff;
+}
+
+.remap-step.done .remap-step-num {
+  background: var(--success);
+  color: #fff;
+}
+
+.remap-step-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  font-size: 0.88rem;
+}
+
+.remap-key-pill {
+  min-width: 48px;
+  text-align: center;
+  padding: 0.25rem 0.5rem;
+  border-radius: 6px;
+  background: #fff;
+  border: 1px solid var(--border);
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.remap-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .stage-list {

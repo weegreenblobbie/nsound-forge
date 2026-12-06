@@ -92,6 +92,9 @@
             <button id="btn-hint-staff" class="btn btn-ghost btn-sm btn-hint" type="button" aria-pressed="false">
               &#128161; Staff Hints
             </button>
+            <button id="btn-hint-c-notes" class="btn btn-ghost btn-sm btn-hint" type="button" aria-pressed="false">
+              &#127932; C Notes
+            </button>
             <button id="btn-hint-keys" class="btn btn-ghost btn-sm btn-hint" type="button" aria-pressed="false">
               &#127929; Key Names
             </button>
@@ -134,23 +137,20 @@
         <!-- Multiple Choice Input (for audio_mc) -->
         <div id="mc-container" class="mc-grid" hidden></div>
 
-        <!-- On-screen 2-Octave Piano (fallback + visual feedback for MIDI modes) -->
+        <!-- On-screen Piano (synced 1-to-1 with physical MIDI keyboard, or fallback for touch/mouse) -->
         <div id="piano-section" class="piano-section" hidden>
           <div class="piano-toolbar">
             <span id="piano-instruction" class="piano-instruction">
               Play on your USB MIDI keyboard or tap the keys below.
             </span>
             <div class="piano-controls">
-              <label class="toggle-label" title="Press any MIDI key first to verify your octave without counting as wrong">
-                <input type="checkbox" id="octave-check-toggle">
-                <span>Octave check</span>
-              </label>
-              <button id="btn-octave-down" class="btn btn-ghost btn-sm" type="button" title="Shift keyboard down one octave">Oct &minus;</button>
+              <span id="piano-sync-badge" class="piano-sync-badge unsynced">MIDI Unsynced</span>
+              <button id="btn-octave-remap" class="btn btn-ghost btn-sm" type="button" title="Map the on-screen piano to your MIDI keyboard's lowest and highest keys">Octave Remap</button>
+              <button id="btn-octave-down" class="btn btn-ghost btn-sm" type="button" title="Shift on-screen keyboard down one octave">Oct &minus;</button>
               <span id="piano-range-label" class="piano-range-label">C4 &ndash; C6</span>
-              <button id="btn-octave-up" class="btn btn-ghost btn-sm" type="button" title="Shift keyboard up one octave">Oct +</button>
+              <button id="btn-octave-up" class="btn btn-ghost btn-sm" type="button" title="Shift on-screen keyboard up one octave">Oct +</button>
             </div>
           </div>
-          <div id="octave-check-banner" class="octave-check-banner" hidden aria-live="polite"></div>
           <div id="piano-container" class="piano-container"></div>
         </div>
       </article>
@@ -422,5 +422,49 @@
       </div>
     </section>
   </main>
+
+  <!-- Explicit MIDI Octave Remap Screen -->
+  <div id="octave-remap-modal" class="remap-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="remap-title" hidden>
+    <div class="remap-modal-card">
+      <div class="remap-modal-header">
+        <div>
+          <h2 id="remap-title" class="remap-title">MIDI Octave Remap</h2>
+          <p id="remap-reason" class="remap-reason">
+            Sync the on-screen piano to match your physical MIDI keyboard.
+          </p>
+        </div>
+        <span id="remap-target-badge" class="badge badge-tier">Treble Clef</span>
+      </div>
+
+      <div class="remap-steps">
+        <div id="remap-step-low" class="remap-step active">
+          <span class="remap-step-num">1</span>
+          <div class="remap-step-text">
+            <strong>Press your LOWEST key</strong>
+            <span class="muted">Leftmost key on your MIDI keyboard</span>
+          </div>
+          <span id="remap-val-low" class="remap-key-pill">&mdash;</span>
+        </div>
+
+        <div id="remap-step-high" class="remap-step">
+          <span class="remap-step-num">2</span>
+          <div class="remap-step-text">
+            <strong>Press your HIGHEST key</strong>
+            <span class="muted">Rightmost key on your MIDI keyboard</span>
+          </div>
+          <span id="remap-val-high" class="remap-key-pill">&mdash;</span>
+        </div>
+      </div>
+
+      <div id="remap-status" class="octave-check-banner" aria-live="polite">
+        Keys pressed here are silent and never count as wrong.
+      </div>
+
+      <div class="remap-actions">
+        <button id="btn-remap-reset" class="btn btn-ghost btn-sm" type="button">Reset Keys</button>
+        <button id="btn-remap-skip" class="btn btn-ghost btn-sm" type="button">Use On-Screen Piano</button>
+      </div>
+    </div>
+  </div>
 </body>
 </html>

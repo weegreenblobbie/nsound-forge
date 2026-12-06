@@ -1,5 +1,5 @@
 /**
- * Responsive 2-octave clickable/touch piano keyboard fallback.
+ * Responsive clickable/touch piano keyboard matching the user's exact MIDI key range.
  */
 (function () {
   "use strict";
@@ -19,8 +19,8 @@
     const onNoteOff = options.onNoteOff || function () {};
     const onRangeChange = options.onRangeChange || function () {};
 
-    let baseMidi = options.baseMidi ?? 60; // C4..C6 by default (25 keys)
-    const numSemitones = 25;
+    let lowMidi = options.baseMidi ?? 60; // C4..C6 by default (25 keys) when unsynced
+    let highMidi = options.highMidi ?? lowMidi + 24;
     let keyElements = new Map();
     const activePointers = new Map();
     let lastFeedback = null;
@@ -71,9 +71,8 @@
       const whiteKeys = [];
       const blackKeys = [];
 
-      for (let offset = 0; offset < numSemitones; offset += 1) {
-        const midi = baseMidi + offset;
-        const pc = midi % 12;
+      for (let midi = lowMidi; midi <= highMidi; midi += 1) {
+        const pc = ((midi % 12) + 12) % 12;
         if (BLACK_PITCH_CLASSES.has(pc)) {
           blackKeys.push({ midi, whiteIndexBefore: whiteKeys.length - 1 });
         } else {
@@ -81,7 +80,8 @@
         }
       }
 
-      const whiteCount = whiteKeys.length;
+      const whiteCount = Math.max(1, whiteKeys.length);
+      wrapper.style.minWidth = `${Math.max(480, whiteCount * 28)}px`;
       const whiteWidthPct = 100 / whiteCount;
       const blackWidthPct = whiteWidthPct * 0.62;
 
@@ -126,7 +126,10 @@
         label.textContent = labelText;
         btn.appendChild(label);
 
-        const leftPct = (whiteIndexBefore + 1) * whiteWidthPct - blackWidthPct / 2;
+        const leftPct =
+          whiteIndexBefore < 0
+            ? 0
+            : (whiteIndexBefore + 1) * whiteWidthPct - blackWidthPct / 2;
         btn.style.left = `${leftPct}%`;
         btn.style.width = `${blackWidthPct}%`;
         bindKeyEvents(btn, midi);
@@ -136,7 +139,7 @@
 
       container.appendChild(wrapper);
       applyKeyStates();
-      onRangeChange(baseMidi, baseMidi + numSemitones - 1);
+      onRangeChange(lowMidi, highMidi);
     }
 
     function bindKeyEvents(btn, midi) {
@@ -160,36 +163,42 @@
       btn.addEventListener("pointerleave", release);
     }
 
-    function setRange(newBaseMidi) {
-      // Snap to C and clamp to [C1 (24), C6 (84)] so 2 octaves cover C1..C8.
-      const snapped = Math.round(newBaseMidi / 12) * 12;
-      const clamped = Math.max(24, Math.min(84, snapped));
-      if (clamped !== baseMidi || keyElements.size === 0) {
-        baseMidi = clamped;
+    function setExactRange(newLow, newHigh) {
+      const clampedLow = Math.max(21, Math.min(107, Math.min(newLow, newHigh)));
+      const clampedHigh = Math.max(clampedLow + 1, Math.min(108, Math.max(newLow, newHigh)));
+      if (clampedLow !== lowMidi || clampedHigh !== highMidi || keyElements.size === 0) {
+        lowMidi = clampedLow;
+        highMidi = clampedHigh;
         render();
       }
+    }
+
+    function setRange(newBaseMidi) {
+      const span = Math.max(12, highMidi - lowMidi);
+      const snapped = Math.round(newBaseMidi / 12) * 12;
+      const clampedLow = Math.max(24, Math.min(108 - span, snapped));
+      setExactRange(clampedLow, clampedLow + span);
     }
 
     function ensureNotesVisible(midiNotes) {
       if (!midiNotes || midiNotes.length === 0) return;
       const minNote = Math.min(...midiNotes);
       const maxNote = Math.max(...midiNotes);
-      const topMidi = baseMidi + numSemitones - 1;
-      if (minNote >= baseMidi && maxNote <= topMidi) {
+      if (minNote >= lowMidi && maxNote <= highMidi) {
         return;
       }
 
-      if (minNote < baseMidi) {
-        const octavesDown = Math.ceil((baseMidi - minNote) / 12);
-        setRange(baseMidi - octavesDown * 12);
-      } else if (maxNote > topMidi) {
-        const octavesUp = Math.ceil((maxNote - topMidi) / 12);
-        setRange(baseMidi + octavesUp * 12);
+      if (minNote < lowMidi) {
+        const octavesDown = Math.ceil((lowMidi - minNote) / 12);
+        setRange(lowMidi - octavesDown * 12);
+      } else if (maxNote > highMidi) {
+        const octavesUp = Math.ceil((maxNote - highMidi) / 12);
+        setRange(lowMidi + octavesUp * 12);
       }
     }
 
     function shiftOctave(delta) {
-      setRange(baseMidi + delta * 12);
+      setRange(lowMidi + delta * 12);
     }
 
     function highlightHeld(heldSet) {
@@ -243,6 +252,7 @@
     render();
 
     return {
+      setExactRange,
       setRange,
       ensureNotesVisible,
       shiftOctave,
@@ -252,7 +262,7 @@
       clearFeedback,
       setShowAllLabels,
       setPreferFlats,
-      getRange: () => ({ low: baseMidi, high: baseMidi + numSemitones - 1 }),
+      getRange: () => ({ low: lowMidi, high: highMidi }),
       midiName,
     };
   }

@@ -386,5 +386,110 @@ def test_progressive_stage_mastery_and_manual_unlock(tmp_path: Path) -> None:
     assert unlock_resp.get_json()["unlocked_stage"] == 2
 
 
+def test_octave_batching_keeps_ten_exercises_without_shift(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "octave_batch.db")
+    client = app.test_client()
+
+    # Unlock Sight Stages 2 and 3 so both treble (C4..G5) and bass (C3..C4) items exist.
+    assert client.post("/api/stages/unlock", json={"track": "sight"}).status_code == 200
+    assert client.post("/api/stages/unlock", json={"track": "sight"}).status_code == 200
+
+    # Synced to Treble (C4..C6 = 60..84): 10 exercises in a row require zero octave shifts.
+    for _ in range(10):
+        resp = client.get(
+            "/api/session/next?track=sight&preferred_clef=treble&midi_low=60&midi_high=84"
+        )
+        assert resp.status_code == 200
+        item = resp.get_json()["item"]
+        notes = item["payload"]["notes"]
+        assert min(notes) >= 60 and max(notes) <= 84, (
+            f"Item {item['id']} notes {notes} fell outside synced C4..C6 range"
+        )
+        ans = client.post(
+            "/api/session/answer",
+            json={"item_id": item["id"], "correct": True, "response_ms": 1400},
+        )
+        assert ans.status_code == 200
+
+    # Synced to Bass (C2..C4 = 36..60) across ALL tracks: never serve a treble
+    # audio_mc item (e.g. contour C4->G4) or treble Middle C while bass items remain.
+    for _ in range(3):
+        bass_resp = client.get(
+            "/api/session/next?preferred_clef=bass&midi_low=36&midi_high=60"
+        )
+        assert bass_resp.status_code == 200
+        bass_item = bass_resp.get_json()["item"]
+        assert bass_item["payload"]["clef"] == "bass"
+        bass_notes = bass_item["payload"]["notes"]
+        assert min(bass_notes) >= 36 and max(bass_notes) <= 60
+        ans = client.post(
+            "/api/session/answer",
+            json={"item_id": bass_item["id"], "correct": True, "response_ms": 1400},
+        )
+        assert ans.status_code == 200
+
+    # Unit check on select_next_item: prefers in-range bass over a treble audio_mc
+    # item when synced to bass (36, 60), even when track interleaving would prefer ear.
+    now = _utc(2026, 6, 10, 12, 0)
+    treble_mc_due = (
+        {
+            "id": "t1:ear:contour:c4_g4_up",
+            "tier": 1,
+            "track": "ear",
+            "exercise_type": "audio_mc",
+            "payload": {"clef": "treble", "notes": [60, 67]},
+        },
+        SrsState(item_id="t1:ear:contour:c4_g4_up", due_at=now, lapses=4, difficulty=8.5),
+    )
+    bass_due = (
+        {
+            "id": "bass_f",
+            "tier": 1,
+            "track": "sight",
+            "exercise_type": "visual_midi",
+            "payload": {"clef": "bass", "notes": [53]},
+        },
+        SrsState(item_id="bass_f", due_at=now, lapses=3, difficulty=8.0),
+    )
+    treble_due = (
+        {
+            "id": "treble_g",
+            "tier": 1,
+            "track": "sight",
+            "exercise_type": "visual_midi",
+            "payload": {"clef": "treble", "notes": [67]},
+        },
+        SrsState(item_id="treble_g", due_at=now, lapses=0, difficulty=5.0),
+    )
+    selected_bass = select_next_item(
+        due_candidates=[treble_mc_due, bass_due],
+        unseen_candidates=[],
+        upcoming_candidates=[],
+        recent_tracks=["sight"],
+        preferred_clef="bass",
+        midi_range=(36, 60),
+    )
+    assert selected_bass is not None
+    assert selected_bass[0]["id"] == "bass_f"
+
+    selected_treble = select_next_item(
+        due_candidates=[bass_due, treble_due],
+        unseen_candidates=[],
+        upcoming_candidates=[],
+        preferred_clef="treble",
+        midi_range=(60, 84),
+    )
+    assert selected_treble is not None
+    assert selected_treble[0]["id"] == "treble_g"
+
+    selected_unconstrained = select_next_item(
+        due_candidates=[bass_due, treble_due],
+        unseen_candidates=[],
+        upcoming_candidates=[],
+    )
+    assert selected_unconstrained is not None
+    assert selected_unconstrained[0]["id"] == "bass_f"
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__]))

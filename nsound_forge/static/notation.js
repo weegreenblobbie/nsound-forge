@@ -63,6 +63,14 @@
         { key: "c/5", label: "C" },
         { key: "e/5", label: "E" },
       ],
+      c_low: [
+        { key: "c/3", label: "C3" },
+        { key: "c/4", label: "C4" },
+      ],
+      c_high: [
+        { key: "c/5", label: "C5" },
+        { key: "c/6", label: "C6" },
+      ],
     },
     bass: {
       lines: [
@@ -77,6 +85,14 @@
         { key: "c/3", label: "C" },
         { key: "e/3", label: "E" },
         { key: "g/3", label: "G" },
+      ],
+      c_low: [
+        { key: "c/2", label: "C2" },
+        { key: "c/3", label: "C3" },
+      ],
+      c_high: [
+        { key: "c/4", label: "C4" },
+        { key: "c/5", label: "C5" },
       ],
     },
   };
@@ -427,7 +443,7 @@
     // Compact viewBox (380x116) gives headroom for high treble notes (E5-G5)
     // and matches the 172x116 side hint staves' vertical scale 1:1 (380 / 172 = 2.21).
     const width = 380;
-    const height = isGrand ? 226 : 116;
+    const height = isGrand ? 226 : 128;
 
     const renderer = new VF.Renderer(container, VF.Renderer.Backends.SVG);
     renderer.resize(width, height);
@@ -463,21 +479,34 @@
       (HINT_REFERENCE[resolvedClef] && HINT_REFERENCE[resolvedClef][mode]) || [];
     if (entries.length === 0) return;
 
-    // 172x116 matches the central 380x116 staff (380/172 = 2.21) so all 5 staff
+    // 172x128 matches the central 380x128 staff (380/172 = 2.21) so all 5 staff
     // lines align horizontally across left, center, and right columns.
     const width = 172;
-    const height = 116;
+    const height = 128;
     const renderer = new VF.Renderer(container, VF.Renderer.Backends.SVG);
     renderer.resize(width, height);
     const context = renderer.getContext();
 
-    const stave = new VF.Stave(4, 4, width - 8, {
-      spaceAboveStaffLn: 2.5,
+    // Give deep/high ledger-line C-note references tailored vertical offsets
+    // within the same 172x128 box so C3 (treble) and C5 (bass) never clip.
+    let staveY = 4;
+    let spaceAbove = 2.5;
+    if (resolvedClef === "treble" && mode === "c_low") {
+      staveY = 2;
+      spaceAbove = 1.6;
+    } else if (resolvedClef === "bass" && mode === "c_high") {
+      staveY = 2;
+      spaceAbove = 5.0;
+    }
+
+    const stave = new VF.Stave(4, staveY, width - 8, {
+      spaceAboveStaffLn: spaceAbove,
       spaceBelowStaffLn: 2,
     }).addClef(resolvedClef);
     stave.setContext(context).draw();
 
-    const color = mode === "lines" ? "#1d4ed8" : "#0f766e";
+    const color =
+      mode === "lines" || mode === "c_low" ? "#1d4ed8" : "#0f766e";
     const staveNotes = entries.map(({ key, label }) => {
       const note = makeStaveNote(VF, [key], "w", resolvedClef, color);
       addBottomAnnotation(VF, note, label);

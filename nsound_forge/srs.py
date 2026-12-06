@@ -194,23 +194,64 @@ def review_item(
     )
 
 
+# Mirrors CLEF_PLAYABLE_RANGE in static/app.js: minimum physical MIDI span per clef.
+CLEF_PLAYABLE_RANGES: dict[str, tuple[int, int]] = {
+    "treble": (60, 79),  # C4..G5
+    "bass": (43, 60),    # G2..C4
+    "grand": (43, 79),   # G2..G5
+}
+
+
+def _item_needs_octave_shift(
+    item: dict[str, object],
+    preferred_clef: str | None,
+    midi_range: tuple[int, int] | None,
+) -> int:
+    """Return 0 if every note and the clef of item fit the synced keyboard, else 1."""
+    if preferred_clef is None and midi_range is None:
+        return 0
+    payload = item.get("payload")
+    if not isinstance(payload, dict):
+        return 0
+    item_clef = str(payload.get("clef") or "treble").lower()
+    raw_notes = payload.get("notes")
+    notes = [int(n) for n in raw_notes] if isinstance(raw_notes, list) else []
+
+    if midi_range is not None:
+        low, high = midi_range
+        clef_low, clef_high = CLEF_PLAYABLE_RANGES.get(item_clef, (60, 79))
+        req_low = min(clef_low, min(notes)) if notes else clef_low
+        req_high = max(clef_high, max(notes)) if notes else clef_high
+        if low <= req_low and high >= req_high:
+            return 0
+        return 1
+
+    if preferred_clef is not None:
+        return 0 if item_clef == preferred_clef else 1
+    return 0
+
+
 def select_next_item(
     due_candidates: Sequence[tuple[dict[str, object], SrsState]],
     unseen_candidates: Sequence[dict[str, object]],
     upcoming_candidates: Sequence[tuple[dict[str, object], SrsState]],
     recent_tracks: Sequence[str] = (),
     recent_item_ids: Iterable[str] = (),
+    preferred_clef: str | None = None,
+    midi_range: tuple[int, int] | None = None,
 ) -> tuple[dict[str, object], SrsState | None] | None:
     """Choose the next exercise, prioritizing due/weak items with track interleaving.
 
     Selection priority:
-    1. Due SRS reviews (sorted by weakness: higher lapses, higher difficulty,
-       earlier due_at), interleaved away from the most recently practiced track.
+    1. Due SRS reviews (preferring items that don't require an octave shift when
+       preferred_clef or midi_range is set, then interleaved away from the most
+       recently practiced track, sorted by weakness).
     2. Unseen items from unlocked tiers, interleaved across tracks.
     3. Earliest upcoming item if nothing is currently due or unseen.
     """
     last_track = recent_tracks[0] if recent_tracks else None
     recent_id_set = set(recent_item_ids)
+    pref_clef = preferred_clef.strip().lower() if preferred_clef else None
 
     def _track_recency_rank(track: str) -> int:
         # Tracks not seen recently get the lowest rank (preferred first).
@@ -222,12 +263,14 @@ def select_next_item(
     if due_candidates:
         def _due_sort_key(
             entry: tuple[dict[str, object], SrsState],
-        ) -> tuple[int, int, int, int, float, datetime]:
+        ) -> tuple[int, int, int, int, int, float, datetime]:
             item, state = entry
             track = str(item["track"])
+            needs_shift = _item_needs_octave_shift(item, pref_clef, midi_range)
             same_as_last_track = 1 if track == last_track else 0
             recently_seen_item = 1 if str(item["id"]) in recent_id_set else 0
             return (
+                needs_shift,
                 same_as_last_track,
                 recently_seen_item,
                 _track_recency_rank(track),
@@ -240,10 +283,12 @@ def select_next_item(
         return best_item, best_state
 
     if unseen_candidates:
-        def _unseen_sort_key(item: dict[str, object]) -> tuple[int, int, int, str]:
+        def _unseen_sort_key(item: dict[str, object]) -> tuple[int, int, int, int, str]:
             track = str(item["track"])
+            needs_shift = _item_needs_octave_shift(item, pref_clef, midi_range)
             same_as_last_track = 1 if track == last_track else 0
             return (
+                needs_shift,
                 same_as_last_track,
                 _track_recency_rank(track),
                 int(item["tier"]),
@@ -256,12 +301,13 @@ def select_next_item(
     if upcoming_candidates:
         def _upcoming_sort_key(
             entry: tuple[dict[str, object], SrsState],
-        ) -> tuple[int, int, datetime]:
+        ) -> tuple[int, int, int, datetime]:
             item, state = entry
             track = str(item["track"])
+            needs_shift = _item_needs_octave_shift(item, pref_clef, midi_range)
             same_as_last_track = 1 if track == last_track else 0
             recently_seen_item = 1 if str(item["id"]) in recent_id_set else 0
-            return (same_as_last_track, recently_seen_item, state.due_at)
+            return (needs_shift, same_as_last_track, recently_seen_item, state.due_at)
 
         best_item, best_state = min(upcoming_candidates, key=_upcoming_sort_key)
         return best_item, best_state

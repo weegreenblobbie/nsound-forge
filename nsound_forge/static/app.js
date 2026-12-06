@@ -8,6 +8,35 @@
   const PROMPT_GAIN = 1.05;
   const FLAT_KEYS = new Set(["F", "Bb", "Eb", "Ab", "Db", "Gb", "Cb", "Dm", "Gm", "Cm", "Fm"]);
 
+  // Matches nsound_forge/audio_engine.py _HARMONICS: [harmonic, amplitude, decayScale, sustain].
+  const NOTE_HARMONICS = [
+    [1, 1.0, 1.0, 0.55],
+    [2, 0.35, 0.6, 0.25],
+    [3, 0.14, 0.4, 0.1],
+    [4, 0.05, 0.25, 0.03],
+  ];
+  const HARMONIC_NORM = 0.85 / 1.54;
+  const NOTE_ATTACK_S = 0.01;
+  const NOTE_BASE_DECAY_S = 0.25;
+  const NOTE_RELEASE_S = 0.12;
+  const NOTE_MAX_HOLD_S = 20.0;
+
+  // Keep at least this many exercises in the current octave range before switching clefs.
+  const MIN_EXERCISES_PER_OCTAVE_BLOCK = 10;
+
+  // Minimum physical MIDI range required to play every exercise in a clef without shifting octaves.
+  const CLEF_PLAYABLE_RANGE = {
+    treble: { low: 60, high: 79 }, // C4..G5
+    bass: { low: 43, high: 60 },   // G2..C4
+    grand: { low: 43, high: 79 },  // G2..G5
+  };
+
+  const CLEF_LABELS = {
+    treble: "Treble Clef",
+    bass: "Bass Clef",
+    grand: "Grand Staff",
+  };
+
   const TRACK_LABELS = {
     sight: "Sight-Reading",
     ear: "Ear Training",
@@ -47,12 +76,22 @@
     audioCtx: null,
     masterGain: null,
     masterCompressor: null,
-    noteBuffers: new Map(),
-    noteFetches: new Map(),
-    hintStaff: false,
+    activeVoices: new Map(),
+    sustainPedalDown: false,
+    sustainedVoices: new Set(),
+    hintMode: null, // null | "staff" | "c_notes"
     hintKeys: false,
-    octaveCheckEnabled: false,
-    octaveReady: true,
+    pianoSynced: false,
+    syncedMidiRange: null, // { low, high } of physical MIDI keyboard
+    syncedClef: null,
+    exercisesSinceRemap: 0,
+    remapOpen: false,
+    remapTargetClef: "treble",
+    remapRequiredLow: 60,
+    remapRequiredHigh: 79,
+    remapFirstMidi: null,
+    remapCloseTimer: null,
+    remapSkippedForSession: false,
     chordWindowMs: DEFAULT_CHORD_WINDOW_MS,
     terminologyMap: new Map(),
     terminologyRegex: null,
@@ -111,6 +150,7 @@
 
     dom.btnPlayAudio = document.getElementById("btn-play-audio");
     dom.btnHintStaff = document.getElementById("btn-hint-staff");
+    dom.btnHintCNotes = document.getElementById("btn-hint-c-notes");
     dom.btnHintKeys = document.getElementById("btn-hint-keys");
     dom.audioHint = document.getElementById("audio-hint");
 
@@ -131,12 +171,24 @@
     dom.mcContainer = document.getElementById("mc-container");
     dom.pianoSection = document.getElementById("piano-section");
     dom.pianoInstruction = document.getElementById("piano-instruction");
-    dom.octaveCheckToggle = document.getElementById("octave-check-toggle");
-    dom.octaveCheckBanner = document.getElementById("octave-check-banner");
+    dom.pianoSyncBadge = document.getElementById("piano-sync-badge");
+    dom.btnOctaveRemap = document.getElementById("btn-octave-remap");
     dom.pianoContainer = document.getElementById("piano-container");
     dom.pianoRangeLabel = document.getElementById("piano-range-label");
     dom.btnOctaveDown = document.getElementById("btn-octave-down");
     dom.btnOctaveUp = document.getElementById("btn-octave-up");
+
+    dom.remapModal = document.getElementById("octave-remap-modal");
+    dom.remapTitle = document.getElementById("remap-title");
+    dom.remapReason = document.getElementById("remap-reason");
+    dom.remapTargetBadge = document.getElementById("remap-target-badge");
+    dom.remapStepLow = document.getElementById("remap-step-low");
+    dom.remapStepHigh = document.getElementById("remap-step-high");
+    dom.remapValLow = document.getElementById("remap-val-low");
+    dom.remapValHigh = document.getElementById("remap-val-high");
+    dom.remapStatus = document.getElementById("remap-status");
+    dom.btnRemapReset = document.getElementById("btn-remap-reset");
+    dom.btnRemapSkip = document.getElementById("btn-remap-skip");
 
     dom.skillsGrid = document.getElementById("skills-grid");
     dom.statStreak = document.getElementById("stat-streak");
@@ -370,20 +422,110 @@
     }
   }
 
-  function startBufferedNote(ctx, buffer, velocity) {
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
+  function midiToFreq(midi) {
+    return 440 * Math.pow(2, (midi - 69) / 12);
+  }
+
+  function createLiveVoice(ctx, midi, velocity) {
+    const existing = state.activeVoices.get(midi);
+    if (existing) {
+      existing.stop(0.02);
+    }
+    state.sustainedVoices.delete(midi);
+
+    const now = ctx.currentTime;
+    const freq = midiToFreq(midi);
+    const nyquist = ctx.sampleRate * 0.49;
 
     const velNorm = Math.max(1, Math.min(127, velocity ?? 96)) / 127;
     const noteGain = ctx.createGain();
-    noteGain.gain.value = 0.42 + 0.28 * velNorm;
-
-    src.connect(noteGain);
+    noteGain.gain.setValueAtTime(0.42 + 0.28 * velNorm, now);
     noteGain.connect(state.masterGain || ctx.destination);
-    src.start(0);
+
+    const partials = [];
+    for (let i = 0; i < NOTE_HARMONICS.length; i += 1) {
+      const [harmonic, amp, decayScale, sustain] = NOTE_HARMONICS[i];
+      const partialFreq = freq * harmonic;
+      if (partialFreq >= nyquist) break;
+
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(partialFreq, now);
+
+      const env = ctx.createGain();
+      const peak = Math.max(0.0001, amp * HARMONIC_NORM);
+      const sustainLevel = Math.max(0.0001, peak * sustain);
+      const tailLevel = Math.max(0.0001, sustainLevel * 0.25);
+
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(peak, now + NOTE_ATTACK_S);
+      env.gain.exponentialRampToValueAtTime(
+        sustainLevel,
+        now + NOTE_ATTACK_S + NOTE_BASE_DECAY_S * decayScale
+      );
+      env.gain.exponentialRampToValueAtTime(tailLevel, now + NOTE_MAX_HOLD_S);
+
+      osc.connect(env);
+      env.connect(noteGain);
+      osc.start(now);
+      osc.stop(now + NOTE_MAX_HOLD_S + 0.5);
+      partials.push({ osc, env });
+    }
+
+    const voice = {
+      stopped: false,
+      stop(releaseS = NOTE_RELEASE_S) {
+        if (voice.stopped) return;
+        voice.stopped = true;
+        if (state.activeVoices.get(midi) === voice) {
+          state.activeVoices.delete(midi);
+        }
+        const t = ctx.currentTime;
+        const fade = Math.max(0.015, releaseS);
+        try {
+          noteGain.gain.cancelScheduledValues(t);
+          const currentVal = Math.max(0.0001, noteGain.gain.value);
+          noteGain.gain.setValueAtTime(currentVal, t);
+          noteGain.gain.exponentialRampToValueAtTime(0.0001, t + fade);
+        } catch {
+          // Ignore already-closed AudioContext errors.
+        }
+        const stopAt = t + fade + 0.02;
+        partials.forEach(({ osc }) => {
+          try {
+            osc.stop(stopAt);
+          } catch {
+            // Oscillator already stopped.
+          }
+        });
+      },
+    };
+
+    if (partials.length > 0) {
+      partials[0].osc.onended = () => {
+        if (state.activeVoices.get(midi) === voice) {
+          state.activeVoices.delete(midi);
+        }
+        try {
+          noteGain.disconnect();
+        } catch {
+          // Already disconnected.
+        }
+      };
+    }
+
+    state.activeVoices.set(midi, voice);
   }
 
-  function playDecodedBuffer(ctx, buffer, velocity) {
+  function startLiveNote(midi, velocity = 96) {
+    const ctx = getAudioContext();
+    if (!ctx) {
+      const fallback = new Audio(`/api/audio?type=note&notes=${midi}&duration=1.0`);
+      fallback.volume = 0.5;
+      fallback.play().catch(() => {});
+      return;
+    }
+
     if (ctx.state === "suspended") {
       const requestedAt = performance.now();
       if (dom.audioHint) {
@@ -395,56 +537,39 @@
           if (dom.audioHint && dom.audioHint.textContent.includes("unlock MIDI audio")) {
             dom.audioHint.textContent = "";
           }
-          if (performance.now() - requestedAt < 500) {
-            startBufferedNote(ctx, buffer, velocity);
+          if (
+            performance.now() - requestedAt < 500 &&
+            (state.heldNotes.has(midi) || state.pointerNotes.has(midi))
+          ) {
+            createLiveVoice(ctx, midi, velocity);
           }
         })
         .catch(() => {});
       return;
     }
-    startBufferedNote(ctx, buffer, velocity);
+
+    createLiveVoice(ctx, midi, velocity);
   }
 
-  function playNoteSound(midi, velocity = 96) {
-    const ctx = getAudioContext();
-    if (!ctx) {
-      const fallback = new Audio(`/api/audio?type=note&notes=${midi}&duration=0.6`);
-      fallback.volume = 0.5;
-      fallback.play().catch(() => {});
-      return;
-    }
-
-    const cached = state.noteBuffers.get(midi);
-    if (cached) {
-      playDecodedBuffer(ctx, cached, velocity);
-      return;
-    }
-
-    let pending = state.noteFetches.get(midi);
-    if (!pending) {
-      pending = fetch(`/api/audio?type=note&notes=${midi}&duration=0.6`)
-        .then((resp) => {
-          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-          return resp.arrayBuffer();
-        })
-        .then((arrayBuf) => ctx.decodeAudioData(arrayBuf))
-        .then((decoded) => {
-          state.noteBuffers.set(midi, decoded);
-          state.noteFetches.delete(midi);
-          return decoded;
-        })
-        .catch(() => {
-          state.noteFetches.delete(midi);
-          return null;
-        });
-      state.noteFetches.set(midi, pending);
-    }
-
-    pending.then((decoded) => {
-      if (decoded) {
-        playDecodedBuffer(ctx, decoded, velocity);
+  function stopLiveNote(midi, force = false) {
+    if (!force && state.sustainPedalDown) {
+      if (state.activeVoices.has(midi)) {
+        state.sustainedVoices.add(midi);
       }
-    });
+      return;
+    }
+    state.sustainedVoices.delete(midi);
+    const voice = state.activeVoices.get(midi);
+    if (voice) {
+      voice.stop(NOTE_RELEASE_S);
+    }
+  }
+
+  function stopAllLiveNotes() {
+    state.sustainPedalDown = false;
+    state.sustainedVoices.clear();
+    Array.from(state.activeVoices.values()).forEach((voice) => voice.stop(0.05));
+    state.activeVoices.clear();
   }
 
   /* ---- Web MIDI ---- */
@@ -500,8 +625,13 @@
     if (state.activeMidiInput) {
       state.activeMidiInput.onmidimessage = null;
       state.activeMidiInput = null;
+      state.pianoSynced = false;
+      state.syncedMidiRange = null;
+      state.syncedClef = null;
+      updatePianoSyncUi();
     }
     state.heldNotes.clear();
+    stopAllLiveNotes();
   }
 
   function attachMidiInput(input) {
@@ -510,18 +640,10 @@
     input.onmidimessage = handleMidiMessage;
     dom.midiIndicator.className = "midi-dot midi-on";
     dom.midiStatus.textContent = "MIDI:";
-  }
-
-  function isOctaveCheckPending() {
-    const item = state.currentItem;
-    return Boolean(
-      state.activeView === "practice" &&
-        item &&
-        !state.completed &&
-        (item.exercise_type === "visual_midi" || item.exercise_type === "audio_midi") &&
-        state.octaveCheckEnabled &&
-        !state.octaveReady
-    );
+    // Trigger initial Octave Remap once a MIDI device is detected on boot.
+    if (!state.pianoSynced && !state.remapOpen && !state.remapSkippedForSession && state.currentItem) {
+      ensurePianoSyncedForItem(state.currentItem);
+    }
   }
 
   function preferFlatsForItem(item) {
@@ -536,33 +658,79 @@
     const command = status & 0xf0;
     const isNoteOn = command === 0x90 && data2 > 0;
     const isNoteOff = command === 0x80 || (command === 0x90 && data2 === 0);
+    const isSustainPedal = command === 0xb0 && data1 === 64;
+
+    // While Octave Remap screen is open, capture MIDI keys silently for calibration only.
+    if (state.remapOpen) {
+      if (isNoteOn) {
+        handleRemapMidiPress(data1);
+      }
+      return;
+    }
+
+    if (isSustainPedal) {
+      const pedalDown = data2 >= 64;
+      state.sustainPedalDown = pedalDown;
+      if (!pedalDown) {
+        Array.from(state.sustainedVoices).forEach((midi) => {
+          if (!state.heldNotes.has(midi) && !state.pointerNotes.has(midi)) {
+            stopLiveNote(midi, true);
+          }
+        });
+        state.sustainedVoices.clear();
+      }
+      return;
+    }
 
     if (isNoteOn) {
+      // If synced and player presses a key outside their mapped physical range,
+      // hardware Octave +/- was pressed -> open Octave Remap without counting wrong.
+      if (
+        state.activeView === "practice" &&
+        state.pianoSynced &&
+        state.syncedMidiRange &&
+        (data1 < state.syncedMidiRange.low || data1 > state.syncedMidiRange.high)
+      ) {
+        const playedName = window.NsoundPiano ? window.NsoundPiano.midiName(data1) : String(data1);
+        const lowName = window.NsoundPiano
+          ? window.NsoundPiano.midiName(state.syncedMidiRange.low)
+          : String(state.syncedMidiRange.low);
+        const highName = window.NsoundPiano
+          ? window.NsoundPiano.midiName(state.syncedMidiRange.high)
+          : String(state.syncedMidiRange.high);
+        state.pianoSynced = false;
+        updatePianoSyncUi();
+        const req = requiredMidiRangeForItem(state.currentItem);
+        openOctaveRemapModal(
+          req.clef,
+          req.low,
+          req.high,
+          `Detected ${playedName} outside your synced ${lowName}\u2013${highName} keyboard. Remap your MIDI keyboard to continue.`
+        );
+        return;
+      }
+
       state.heldNotes.add(data1);
       if (state.activeView === "benchmark" && state.bench.running) {
-        playNoteSound(data1, data2);
+        startLiveNote(data1, data2);
         if (state.bench.piano) {
-          state.bench.piano.ensureNotesVisible([data1]);
           state.bench.piano.highlightHeld(state.heldNotes);
         }
         handleBenchmarkNoteInput(data1, "midi");
         return;
       }
 
-      const silentCheck = isOctaveCheckPending();
-      if (!silentCheck) {
-        playNoteSound(data1, data2);
-      }
+      startLiveNote(data1, data2);
       if (state.piano) {
-        state.piano.ensureNotesVisible([data1]);
         state.piano.highlightHeld(state.heldNotes);
       }
       handleNoteInput(data1, "midi");
-      if (!silentCheck) {
-        refreshLiveNotation();
-      }
+      refreshLiveNotation();
     } else if (isNoteOff) {
       state.heldNotes.delete(data1);
+      if (!state.pointerNotes.has(data1)) {
+        stopLiveNote(data1);
+      }
       if (state.activeView === "benchmark" && state.bench.running) {
         if (state.bench.piano) state.bench.piano.highlightHeld(state.heldNotes);
         return;
@@ -636,8 +804,22 @@
     renderNotation(state.lastNotationStatus, state.lastPlayedMidi);
   }
 
+  function syncHintButtons() {
+    if (dom.btnHintStaff) {
+      const staffActive = state.hintMode === "staff";
+      dom.btnHintStaff.classList.toggle("active", staffActive);
+      dom.btnHintStaff.setAttribute("aria-pressed", String(staffActive));
+    }
+    if (dom.btnHintCNotes) {
+      const cActive = state.hintMode === "c_notes";
+      dom.btnHintCNotes.classList.toggle("active", cActive);
+      dom.btnHintCNotes.setAttribute("aria-pressed", String(cActive));
+    }
+  }
+
   function renderStaffHints(item) {
-    const show = Boolean(state.hintStaff && item);
+    const mode = item ? state.hintMode : null;
+    const show = Boolean(mode);
     if (dom.hintStaffLinesSvg) {
       dom.hintStaffLinesSvg.classList.toggle("visible", show);
     }
@@ -656,20 +838,29 @@
     }
 
     const clef = item.payload.clef || "treble";
+    const leftMode = mode === "c_notes" ? "c_low" : "lines";
+    const rightMode = mode === "c_notes" ? "c_high" : "spaces";
     if (window.NsoundNotation && window.NsoundNotation.renderHintStaff) {
       if (dom.hintStaffLinesSvg) {
-        window.NsoundNotation.renderHintStaff(dom.hintStaffLinesSvg, clef, "lines");
+        window.NsoundNotation.renderHintStaff(dom.hintStaffLinesSvg, clef, leftMode);
       }
       if (dom.hintStaffSpacesSvg) {
-        window.NsoundNotation.renderHintStaff(dom.hintStaffSpacesSvg, clef, "spaces");
+        window.NsoundNotation.renderHintStaff(dom.hintStaffSpacesSvg, clef, rightMode);
       }
     }
 
     if (dom.hintLinesCaption) {
-      dom.hintLinesCaption.textContent =
-        clef === "bass"
-          ? "Good Boys Do Fine Always"
-          : "Every Good Boy Does Fine";
+      if (mode === "c_notes") {
+        dom.hintLinesCaption.textContent =
+          clef === "bass"
+            ? "Bass C Octaves (C2\u2013C5)"
+            : "Treble C Octaves (C3\u2013C6)";
+      } else {
+        dom.hintLinesCaption.textContent =
+          clef === "bass"
+            ? "Good Boys Do Fine Always"
+            : "Every Good Boy Does Fine";
+      }
       dom.hintLinesCaption.classList.add("visible");
     }
   }
@@ -775,7 +966,10 @@
     if (!isMidiMode) return;
 
     state.piano.clearFeedback();
-    state.piano.ensureNotesVisible(item.payload.notes || [60]);
+    // Once synced to a physical MIDI keyboard, NEVER alter the on-screen piano range automatically.
+    if (!state.pianoSynced) {
+      state.piano.ensureNotesVisible(item.payload.notes || [60]);
+    }
 
     if (isChordExercise(item)) {
       dom.pianoInstruction.textContent =
@@ -814,75 +1008,277 @@
     }
   }
 
-  function updateOctaveCheckBanner(mode, text) {
-    if (!dom.octaveCheckBanner) return;
-    if (!mode || !text) {
-      dom.octaveCheckBanner.hidden = true;
-      dom.octaveCheckBanner.textContent = "";
-      return;
-    }
-    dom.octaveCheckBanner.hidden = false;
-    dom.octaveCheckBanner.className = `octave-check-banner ${mode}`;
-    dom.octaveCheckBanner.textContent = text;
+  function formatMidiName(midi) {
+    return window.NsoundPiano ? window.NsoundPiano.midiName(midi) : String(midi);
   }
 
-  function resetOctaveCheckForItem(item) {
-    const isMidiMode =
-      item &&
-      (item.exercise_type === "visual_midi" || item.exercise_type === "audio_midi");
-    if (isMidiMode && state.octaveCheckEnabled) {
-      state.octaveReady = false;
-      updateOctaveCheckBanner(
-        "waiting",
-        "Octave check: press any key on your MIDI keyboard to verify your octave (won't count as wrong)."
-      );
-    } else {
-      state.octaveReady = true;
-      updateOctaveCheckBanner(null, "");
+  function updatePianoSyncUi() {
+    const synced = Boolean(state.pianoSynced && state.syncedMidiRange);
+    if (dom.pianoSyncBadge) {
+      if (synced) {
+        const { low, high } = state.syncedMidiRange;
+        dom.pianoSyncBadge.className = "piano-sync-badge synced";
+        dom.pianoSyncBadge.textContent =
+          `MIDI Synced: ${formatMidiName(low)}\u2013${formatMidiName(high)}`;
+      } else {
+        dom.pianoSyncBadge.className = "piano-sync-badge unsynced";
+        dom.pianoSyncBadge.textContent = "MIDI Unsynced";
+      }
     }
+    // Hide manual Oct -/+ buttons while synced so the on-screen keyboard cannot drift from MIDI.
+    if (dom.btnOctaveDown) dom.btnOctaveDown.hidden = synced;
+    if (dom.btnOctaveUp) dom.btnOctaveUp.hidden = synced;
+    if (dom.pianoRangeLabel) dom.pianoRangeLabel.hidden = synced;
   }
 
-  function evaluateMidiOctaveCheck(midi, expectedNotes) {
-    const minTarget = Math.min(...expectedNotes);
-    const maxTarget = Math.max(...expectedNotes);
-    const base = Math.floor(midi / 12) * 12;
-    const top = base + 24;
-    const lowName = window.NsoundPiano ? window.NsoundPiano.midiName(base) : String(base);
-    const highName = window.NsoundPiano ? window.NsoundPiano.midiName(top) : String(top);
-    const rangeLabel = `${lowName}\u2013${highName}`;
-
-    if (maxTarget > top) {
-      const octavesUp = Math.ceil((maxTarget - top) / 12);
-      updateOctaveCheckBanner(
-        "adjust",
-        `Keyboard is in ${rangeLabel} — press Octave + (${octavesUp}x) on your MIDI keyboard, then press a key to confirm.`
-      );
-      return;
+  function requiredMidiRangeForItem(item) {
+    const clef = (item && item.payload && item.payload.clef) || "treble";
+    const clefRange = CLEF_PLAYABLE_RANGE[clef] || CLEF_PLAYABLE_RANGE.treble;
+    const notes = (item && item.payload && item.payload.notes) || [];
+    if (notes.length === 0) {
+      return { low: clefRange.low, high: clefRange.high, clef };
     }
-    if (minTarget < base) {
-      const octavesDown = Math.ceil((base - minTarget) / 12);
-      updateOctaveCheckBanner(
-        "adjust",
-        `Keyboard is in ${rangeLabel} — press Octave - (${octavesDown}x) on your MIDI keyboard, then press a key to confirm.`
-      );
-      return;
+    return {
+      low: Math.min(clefRange.low, Math.min(...notes)),
+      high: Math.max(clefRange.high, Math.max(...notes)),
+      clef,
+    };
+  }
+
+  function setRemapStatus(mode, text) {
+    if (!dom.remapStatus) return;
+    dom.remapStatus.className = mode ? `octave-check-banner ${mode}` : "octave-check-banner";
+    dom.remapStatus.textContent = text;
+  }
+
+  function resetRemapStepsUi() {
+    state.remapFirstMidi = null;
+    if (dom.remapStepLow) {
+      dom.remapStepLow.classList.add("active");
+      dom.remapStepLow.classList.remove("done");
+    }
+    if (dom.remapStepHigh) {
+      dom.remapStepHigh.classList.remove("active", "done");
+    }
+    if (dom.remapValLow) dom.remapValLow.textContent = "\u2014";
+    if (dom.remapValHigh) dom.remapValHigh.textContent = "\u2014";
+  }
+
+  function openOctaveRemapModal(targetClef, requiredLow, requiredHigh, reasonText) {
+    if (state.remapCloseTimer !== null) {
+      clearTimeout(state.remapCloseTimer);
+      state.remapCloseTimer = null;
+    }
+    stopAllLiveNotes();
+    stopPromptAudio();
+
+    state.remapOpen = true;
+    state.remapTargetClef = targetClef || "treble";
+    state.remapRequiredLow = requiredLow;
+    state.remapRequiredHigh = requiredHigh;
+
+    const clefLabel = CLEF_LABELS[state.remapTargetClef] || "Treble Clef";
+    if (dom.remapTitle) {
+      dom.remapTitle.textContent = `MIDI Octave Remap \u2014 ${clefLabel}`;
+    }
+    if (dom.remapReason) {
+      dom.remapReason.textContent =
+        reasonText ||
+        "Press your lowest and highest MIDI keys so the on-screen piano matches your keyboard.";
+    }
+    if (dom.remapTargetBadge) {
+      dom.remapTargetBadge.textContent =
+        `${clefLabel} \u00b7 ${formatMidiName(requiredLow)}\u2013${formatMidiName(requiredHigh)}`;
     }
 
-    state.octaveReady = true;
-    state.promptStartedAt = performance.now();
-    updateOctaveCheckBanner(
-      "ok",
-      `Octave OK (${rangeLabel}) — ready! Play the exercise now.`
+    resetRemapStepsUi();
+    setRemapStatus(
+      "",
+      "Keys pressed here are silent and never count as wrong."
     );
+    if (dom.remapModal) {
+      dom.remapModal.hidden = false;
+    }
+  }
+
+  function closeOctaveRemapModal() {
+    if (state.remapCloseTimer !== null) {
+      clearTimeout(state.remapCloseTimer);
+      state.remapCloseTimer = null;
+    }
+    state.remapOpen = false;
+    state.remapFirstMidi = null;
+    if (dom.remapModal) {
+      dom.remapModal.hidden = true;
+    }
+  }
+
+  function ensurePianoSyncedForItem(item) {
+    if (!item || state.activeView !== "practice") return;
+    if (!state.activeMidiInput || state.remapSkippedForSession) return;
+
+    const req = requiredMidiRangeForItem(item);
+    const clefLabel = CLEF_LABELS[req.clef] || "Treble Clef";
+
+    // 1. On first load / boot (or after desync), always run Octave Remap once.
+    if (!state.pianoSynced || !state.syncedMidiRange) {
+      openOctaveRemapModal(
+        req.clef,
+        req.low,
+        req.high,
+        "First-time setup: press your lowest and highest MIDI keys so the on-screen piano matches your keyboard."
+      );
+      return;
+    }
+
+    // 2. If ANY exercise (including multiple-choice) has a clef or notes outside the
+    //    synced keyboard range, require an explicit Octave Remap so every staff note
+    //    is playable on the user's MIDI keyboard.
+    const { low, high } = state.syncedMidiRange;
+    if (low > req.low || high < req.high) {
+      state.pianoSynced = false;
+      updatePianoSyncUi();
+      openOctaveRemapModal(
+        req.clef,
+        req.low,
+        req.high,
+        `Switching to ${clefLabel} \u2014 remap your MIDI keyboard so every note on the staff fits without shifting octaves.`
+      );
+    }
+  }
+
+  function handleRemapMidiPress(midi) {
+    if (state.remapFirstMidi === null) {
+      state.remapFirstMidi = midi;
+      if (dom.remapStepLow) {
+        dom.remapStepLow.classList.remove("active");
+        dom.remapStepLow.classList.add("done");
+      }
+      if (dom.remapStepHigh) {
+        dom.remapStepHigh.classList.add("active");
+        dom.remapStepHigh.classList.remove("done");
+      }
+      if (dom.remapValLow) dom.remapValLow.textContent = formatMidiName(midi);
+      if (dom.remapValHigh) dom.remapValHigh.textContent = "\u2014";
+      setRemapStatus(
+        "",
+        `First key: ${formatMidiName(midi)}. Now press the HIGHEST key on your MIDI keyboard.`
+      );
+      return;
+    }
+
+    if (midi === state.remapFirstMidi) {
+      setRemapStatus(
+        "adjust",
+        `Same key (${formatMidiName(midi)}) pressed twice \u2014 press the key at the OPPOSITE end of your MIDI keyboard.`
+      );
+      return;
+    }
+
+    const low = Math.min(state.remapFirstMidi, midi);
+    const high = Math.max(state.remapFirstMidi, midi);
+    const keyCount = high - low + 1;
+    state.remapFirstMidi = null;
+
+    // Immediately re-render the on-screen piano to match the user's exact physical MIDI keyboard.
+    if (state.piano) state.piano.setExactRange(low, high);
+    if (state.bench.piano) state.bench.piano.setExactRange(low, high);
+
+    if (dom.remapValLow) dom.remapValLow.textContent = formatMidiName(low);
+    if (dom.remapValHigh) dom.remapValHigh.textContent = formatMidiName(high);
+
+    const expectedNotes =
+      (state.currentItem && state.currentItem.payload && state.currentItem.payload.notes) || [];
+    const reqSpan = state.remapRequiredHigh - state.remapRequiredLow;
+    // Fallback for tiny controllers with fewer keys than the full clef span.
+    const checkLow =
+      high - low < reqSpan && expectedNotes.length > 0
+        ? Math.min(...expectedNotes)
+        : state.remapRequiredLow;
+    const checkHigh =
+      high - low < reqSpan && expectedNotes.length > 0
+        ? Math.max(...expectedNotes)
+        : state.remapRequiredHigh;
+
+    const rangeLabel = `${formatMidiName(low)}\u2013${formatMidiName(high)}`;
+    const needLabel = `${formatMidiName(checkLow)}\u2013${formatMidiName(checkHigh)}`;
+    const clefLabel = CLEF_LABELS[state.remapTargetClef] || "Treble Clef";
+
+    if (checkHigh > high) {
+      const octavesUp = Math.ceil((checkHigh - high) / 12);
+      state.pianoSynced = false;
+      updatePianoSyncUi();
+      if (dom.remapStepLow) {
+        dom.remapStepLow.classList.add("active");
+        dom.remapStepLow.classList.remove("done");
+      }
+      if (dom.remapStepHigh) {
+        dom.remapStepHigh.classList.remove("active", "done");
+      }
+      setRemapStatus(
+        "adjust",
+        `Detected ${rangeLabel} (${keyCount} keys). ${clefLabel} needs ${needLabel}. Press Octave + (${octavesUp}x) on your MIDI keyboard, then press your lowest and highest keys again.`
+      );
+      return;
+    }
+
+    if (checkLow < low) {
+      const octavesDown = Math.ceil((low - checkLow) / 12);
+      state.pianoSynced = false;
+      updatePianoSyncUi();
+      if (dom.remapStepLow) {
+        dom.remapStepLow.classList.add("active");
+        dom.remapStepLow.classList.remove("done");
+      }
+      if (dom.remapStepHigh) {
+        dom.remapStepHigh.classList.remove("active", "done");
+      }
+      setRemapStatus(
+        "adjust",
+        `Detected ${rangeLabel} (${keyCount} keys). ${clefLabel} needs ${needLabel}. Press Octave - (${octavesDown}x) on your MIDI keyboard, then press your lowest and highest keys again.`
+      );
+      return;
+    }
+
+    if (dom.remapStepLow) {
+      dom.remapStepLow.classList.remove("active");
+      dom.remapStepLow.classList.add("done");
+    }
+    if (dom.remapStepHigh) {
+      dom.remapStepHigh.classList.remove("active");
+      dom.remapStepHigh.classList.add("done");
+    }
+
+    state.pianoSynced = true;
+    state.syncedMidiRange = { low, high };
+    state.syncedClef = state.remapTargetClef;
+    state.exercisesSinceRemap = 0;
+    state.remapSkippedForSession = false;
+    state.promptStartedAt = performance.now();
+    updatePianoSyncUi();
+
+    setRemapStatus(
+      "ok",
+      `Synced to ${rangeLabel} (${keyCount} keys) \u2014 on-screen piano now matches your MIDI keyboard!`
+    );
+
+    state.remapCloseTimer = setTimeout(() => {
+      closeOctaveRemapModal();
+      const item = state.currentItem;
+      if (
+        item &&
+        dom.autoplayToggle &&
+        dom.autoplayToggle.checked &&
+        (item.exercise_type === "audio_midi" || item.exercise_type === "audio_mc")
+      ) {
+        playCurrentAudio();
+      }
+    }, 450);
   }
 
   function handleNoteInput(midi, source) {
     if (source === "pointer") {
-      playNoteSound(midi, 96);
-      if (!state.octaveReady) {
-        state.octaveReady = true;
-        updateOctaveCheckBanner(null, "");
-      }
+      startLiveNote(midi, 96);
     }
 
     const item = state.currentItem;
@@ -893,12 +1289,6 @@
 
     const expected = item.payload.notes || [];
     if (expected.length === 0) return;
-
-    // Octave check gate: verify MIDI octave without counting as wrong.
-    if (source === "midi" && state.octaveCheckEnabled && !state.octaveReady) {
-      evaluateMidiOctaveCheck(midi, expected);
-      return;
-    }
 
     // 1. Single-note prompt: evaluate immediately on noteOn; allow retry if wrong.
     if (expected.length === 1) {
@@ -1054,7 +1444,21 @@
 
     dom.feedbackBanner.hidden = false;
     dom.feedbackBanner.className = "feedback-banner wrong";
-    dom.feedbackTitle.textContent = "Wrong (counted) \u2014 try playing the correct key(s) to continue";
+    if (
+      playedMidi.length === 1 &&
+      expectedMidi.length === 1 &&
+      playedMidi[0] % 12 === expectedMidi[0] % 12 &&
+      playedMidi[0] !== expectedMidi[0]
+    ) {
+      const octDiff = Math.round((expectedMidi[0] - playedMidi[0]) / 12);
+      const count = Math.abs(octDiff);
+      const dir = octDiff > 0 ? "higher" : "lower";
+      dom.feedbackTitle.textContent =
+        `Wrong octave (counted) \u2014 play ${count} octave${count > 1 ? "s" : ""} ${dir} to continue`;
+    } else {
+      dom.feedbackTitle.textContent =
+        "Wrong (counted) \u2014 try playing the correct key(s) to continue";
+    }
 
     const useFlats = preferFlatsForItem(item);
     const playedNames =
@@ -1072,6 +1476,9 @@
     clearChordTimer();
 
     const item = state.currentItem;
+    if (state.pianoSynced) {
+      state.exercisesSinceRemap += 1;
+    }
     const responseMs = Math.max(0, Math.round(performance.now() - state.promptStartedAt));
     const hadPriorMistake = state.submitted;
     submitReviewOnce(correct, responseMs, userInput);
@@ -1080,17 +1487,37 @@
     if (state.piano) {
       const targetNotes = item.payload.notes || [];
       state.piano.setPreferFlats(preferFlatsForItem(item));
-      if (dom.pianoSection.hidden) {
-        dom.pianoSection.hidden = false;
-        dom.pianoInstruction.textContent =
-          "Staff notes highlighted below — play along on MIDI or tap keys to hear them.";
+      if (state.pianoSynced && state.syncedMidiRange) {
+        // Keep the on-screen piano strictly locked to the synced physical MIDI keyboard.
+        const { low, high } = state.syncedMidiRange;
+        const allInRange =
+          targetNotes.length > 0 &&
+          targetNotes.every((n) => n >= low && n <= high);
+        if (dom.pianoSection.hidden && allInRange) {
+          dom.pianoSection.hidden = false;
+          dom.pianoInstruction.textContent =
+            "Staff notes highlighted below \u2014 play along on your MIDI keyboard.";
+        }
+        if (!dom.pianoSection.hidden) {
+          state.piano.setFeedback({
+            expected: targetNotes,
+            played: playedMidi,
+            correct,
+          });
+        }
+      } else {
+        if (dom.pianoSection.hidden) {
+          dom.pianoSection.hidden = false;
+          dom.pianoInstruction.textContent =
+            "Staff notes highlighted below \u2014 tap keys to hear them.";
+        }
+        state.piano.ensureNotesVisible(targetNotes);
+        state.piano.setFeedback({
+          expected: targetNotes,
+          played: playedMidi,
+          correct,
+        });
       }
-      state.piano.ensureNotesVisible(targetNotes);
-      state.piano.setFeedback({
-        expected: targetNotes,
-        played: playedMidi,
-        correct,
-      });
     }
 
     dom.feedbackBanner.hidden = false;
@@ -1228,9 +1655,21 @@
     dom.feedbackBanner.hidden = true;
     dom.audioHint.textContent = "";
 
-    const url = state.trackFilter
-      ? `/api/session/next?track=${encodeURIComponent(state.trackFilter)}`
-      : "/api/session/next";
+    const params = new URLSearchParams();
+    if (state.trackFilter) {
+      params.set("track", state.trackFilter);
+    }
+    if (
+      state.pianoSynced &&
+      state.syncedMidiRange &&
+      state.exercisesSinceRemap < MIN_EXERCISES_PER_OCTAVE_BLOCK
+    ) {
+      if (state.syncedClef) params.set("preferred_clef", state.syncedClef);
+      params.set("midi_low", String(state.syncedMidiRange.low));
+      params.set("midi_high", String(state.syncedMidiRange.high));
+    }
+    const query = params.toString();
+    const url = query ? `/api/session/next?${query}` : "/api/session/next";
 
     try {
       const resp = await fetch(url);
@@ -1260,9 +1699,10 @@
       renderNotation("pending", []);
       renderMultipleChoice(data.item);
       renderPianoForItem(data.item);
-      resetOctaveCheckForItem(data.item);
+      ensurePianoSyncedForItem(data.item);
 
       const shouldAutoPlay =
+        !state.remapOpen &&
         dom.autoplayToggle.checked &&
         (data.item.exercise_type === "audio_midi" ||
           data.item.exercise_type === "audio_mc");
@@ -1989,7 +2429,14 @@
       if (state.bench.piano) {
         state.bench.piano.setPreferFlats(preferFlatsForItem(item));
         state.bench.piano.clearFeedback();
-        state.bench.piano.ensureNotesVisible(item.payload.notes || [60]);
+        if (state.pianoSynced && state.syncedMidiRange) {
+          state.bench.piano.setExactRange(
+            state.syncedMidiRange.low,
+            state.syncedMidiRange.high
+          );
+        } else {
+          state.bench.piano.ensureNotesVisible(item.payload.notes || [60]);
+        }
       }
       if (isChordExercise(item)) {
         dom.benchPianoInstruction.textContent =
@@ -2026,7 +2473,7 @@
 
   function handleBenchmarkNoteInput(midi, source) {
     if (source === "pointer") {
-      playNoteSound(midi);
+      startLiveNote(midi, 96);
     }
     const item = state.bench.currentItem;
     if (!state.bench.running || !item) return;
@@ -2176,6 +2623,7 @@
   function wireEvents() {
     document.addEventListener("pointerdown", unlockAudioContext, { passive: true });
     document.addEventListener("keydown", unlockAudioContext, { passive: true });
+    window.addEventListener("blur", stopAllLiveNotes);
 
     dom.navTabs.forEach((tab) => {
       tab.addEventListener("click", () => switchView(tab.dataset.view));
@@ -2194,10 +2642,16 @@
 
     if (dom.btnHintStaff) {
       dom.btnHintStaff.addEventListener("click", () => {
-        state.hintStaff = !state.hintStaff;
-        dom.btnHintStaff.classList.toggle("active", state.hintStaff);
-        dom.btnHintStaff.setAttribute("aria-pressed", String(state.hintStaff));
+        state.hintMode = state.hintMode === "staff" ? null : "staff";
+        syncHintButtons();
         // Toggle left/right hint staves without touching or redrawing the central staff.
+        renderStaffHints(state.currentItem);
+      });
+    }
+    if (dom.btnHintCNotes) {
+      dom.btnHintCNotes.addEventListener("click", () => {
+        state.hintMode = state.hintMode === "c_notes" ? null : "c_notes";
+        syncHintButtons();
         renderStaffHints(state.currentItem);
       });
     }
@@ -2209,25 +2663,28 @@
         if (state.piano) state.piano.setShowAllLabels(state.hintKeys);
       });
     }
-    if (dom.octaveCheckToggle) {
-      try {
-        state.octaveCheckEnabled =
-          window.localStorage.getItem("nsoundforge_octave_check") === "1";
-      } catch {
-        state.octaveCheckEnabled = false;
-      }
-      dom.octaveCheckToggle.checked = state.octaveCheckEnabled;
-      dom.octaveCheckToggle.addEventListener("change", () => {
-        state.octaveCheckEnabled = dom.octaveCheckToggle.checked;
-        try {
-          window.localStorage.setItem(
-            "nsoundforge_octave_check",
-            state.octaveCheckEnabled ? "1" : "0"
-          );
-        } catch {
-          // Ignore storage restrictions.
-        }
-        resetOctaveCheckForItem(state.currentItem);
+    if (dom.btnOctaveRemap) {
+      dom.btnOctaveRemap.addEventListener("click", () => {
+        state.remapSkippedForSession = false;
+        const req = requiredMidiRangeForItem(state.currentItem);
+        openOctaveRemapModal(
+          req.clef,
+          req.low,
+          req.high,
+          "Press your lowest and highest MIDI keys to remap the on-screen piano."
+        );
+      });
+    }
+    if (dom.btnRemapReset) {
+      dom.btnRemapReset.addEventListener("click", () => {
+        resetRemapStepsUi();
+        setRemapStatus("", "Keys reset \u2014 press your LOWEST MIDI key, then your HIGHEST MIDI key.");
+      });
+    }
+    if (dom.btnRemapSkip) {
+      dom.btnRemapSkip.addEventListener("click", () => {
+        state.remapSkippedForSession = true;
+        closeOctaveRemapModal();
       });
     }
 
@@ -2316,6 +2773,7 @@
     }
 
     document.addEventListener("keydown", (event) => {
+      if (state.remapOpen) return;
       if (event.target && ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName)) {
         return;
       }
@@ -2364,6 +2822,7 @@
     if (window.NsoundPiano) {
       state.piano = window.NsoundPiano.createPiano(dom.pianoContainer, {
         baseMidi: 60,
+        highMidi: 84,
         onNoteOn: (midi, source) => {
           if (source === "pointer") {
             state.pointerNotes.add(midi);
@@ -2374,6 +2833,9 @@
         onNoteOff: (midi, source) => {
           if (source === "pointer") {
             state.pointerNotes.delete(midi);
+            if (!state.heldNotes.has(midi)) {
+              stopLiveNote(midi, true);
+            }
             refreshLiveNotation();
           }
         },
@@ -2386,7 +2848,13 @@
       if (dom.benchPianoContainer) {
         state.bench.piano = window.NsoundPiano.createPiano(dom.benchPianoContainer, {
           baseMidi: 60,
+          highMidi: 84,
           onNoteOn: (midi, source) => handleBenchmarkNoteInput(midi, source),
+          onNoteOff: (midi, source) => {
+            if (source === "pointer" && !state.heldNotes.has(midi)) {
+              stopLiveNote(midi, true);
+            }
+          },
           onRangeChange: (low, high) => {
             if (dom.benchPianoRange) {
               dom.benchPianoRange.textContent =
@@ -2397,6 +2865,7 @@
       }
     }
 
+    updatePianoSyncUi();
     wireEvents();
     initWebMidi();
     fetchTerminology();

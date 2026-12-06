@@ -27,21 +27,24 @@ def test_index_html_and_static_assets_served() -> None:
     assert "activity-chart" in html
     assert "crpm-chart" in html
     assert "btn-hint-staff" in html
+    assert "btn-hint-c-notes" in html
     assert "btn-hint-keys" in html
     assert "hint-staff-lines" in html
     assert "hint-staff-spaces" in html
     assert "hint-lines-caption" in html
-    assert "octave-check-toggle" in html
+    assert "octave-remap-modal" in html
+    assert "btn-octave-remap" in html
+    assert "piano-sync-badge" in html
     assert "/static/style.css" in html
     assert "/static/notation.js" in html
     assert "/static/piano.js" in html
     assert "/static/app.js" in html
 
     for path, expected_snippet in (
-        ("/static/style.css", ".key-dot"),
-        ("/static/notation.js", "renderHintStaff"),
-        ("/static/piano.js", "setPreferFlats"),
-        ("/static/app.js", "isOctaveCheckPending"),
+        ("/static/style.css", ".remap-modal-backdrop"),
+        ("/static/notation.js", "c_low"),
+        ("/static/piano.js", "setExactRange"),
+        ("/static/app.js", "handleRemapMidiPress"),
     ):
         asset = client.get(path)
         assert asset.status_code == 200, f"Failed to serve {path}"
