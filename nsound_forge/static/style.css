@@ -1157,6 +1157,106 @@ kbd {
   color: var(--text);
 }
 
+.weakest-drill-bar {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.75rem 0.9rem;
+  margin-bottom: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.weakest-drill-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.weakest-drill-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.drill-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.drill-selected-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.drill-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border);
+}
+
+.drill-type-filters,
+.drill-sort-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.drill-type-btn,
+.drill-sort-btn {
+  background: var(--surface-subtle);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.22rem 0.6rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.drill-type-btn.active,
+.drill-sort-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.weakest-drill-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+  max-height: 155px;
+  overflow-y: auto;
+  padding: 0.15rem 0.1rem;
+}
+
+.drill-chip {
+  background: var(--surface-subtle);
+  color: var(--text);
+  border: 1.5px solid var(--border);
+  border-radius: 999px;
+  padding: 0.24rem 0.62rem;
+  font-size: 0.77rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.drill-chip.selected {
+  background: #dbeafe;
+  border-color: var(--primary);
+  color: #1d4ed8;
+}
+
 .weakest-list {
   display: flex;
   flex-direction: column;
@@ -1168,11 +1268,38 @@ kbd {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.6rem;
   padding: 0.65rem 0.8rem;
   border-radius: 8px;
   background: var(--surface-subtle);
   font-size: 0.88rem;
+}
+
+.weakest-row-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  flex: 1;
+  min-width: 220px;
+}
+
+.weakest-row-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.weakest-row-prompt {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.weakest-row-right {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.82rem;
+  color: var(--muted);
 }
 
 /* Dashboard Cards, Goal Form & Charts */

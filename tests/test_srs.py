@@ -512,5 +512,59 @@ def test_octave_batching_keeps_ten_exercises_without_shift(tmp_path: Path) -> No
     assert selected_unconstrained[0]["id"] == "bass_f"
 
 
+def test_weakest_items_metadata_and_focused_drill_bouncing(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "weakest_drill.db")
+    client = app.test_client()
+
+    id_a = "t1:ear:pitch_match:a4"
+    id_d = "t1:ear:pitch_match:d4"
+    for item_id, wrong_note in ((id_a, 67), (id_d, 64)):
+        resp = client.post(
+            "/api/session/answer",
+            json={
+                "item_id": item_id,
+                "correct": False,
+                "response_ms": 2800,
+                "user_input": {"notes": [wrong_note]},
+            },
+        )
+        assert resp.status_code == 200
+
+    stats = client.get("/api/stats").get_json()
+    weakest_by_id = {w["item_id"]: w for w in stats["weakest_items"]}
+    assert id_a in weakest_by_id and id_d in weakest_by_id
+    assert weakest_by_id[id_a]["label"] == "Ear Pitch Match (C Major Cadence -> A4)"
+    assert "C major cadence" in weakest_by_id[id_a]["prompt"]
+    assert weakest_by_id[id_a]["category"] == "pitch_match"
+
+    # Full drill catalog (/api/items) includes both reviewed and unreviewed exercises.
+    catalog_resp = client.get("/api/items")
+    assert catalog_resp.status_code == 200
+    catalog_items = catalog_resp.get_json()["items"]
+    assert len(catalog_items) >= 35
+    catalog_by_id = {entry["item_id"]: entry for entry in catalog_items}
+    assert catalog_by_id[id_a]["attempts"] == 1
+    assert catalog_by_id[id_a]["accuracy"] == 0.0
+    assert catalog_by_id["t1:sight:scale:c_major"]["attempts"] == 0
+    assert catalog_by_id["t1:sight:scale:c_major"]["accuracy"] is None
+    assert catalog_by_id["t1:sight:scale:c_major"]["track"] == "sight"
+
+    # Focused drill randomly samples with replacement among the selected failures
+    # so drilling 2 items is never a predictable A-B-A-B alternation.
+    drawn_ids: list[str] = []
+    for _ in range(40):
+        draw = client.get(f"/api/session/next?item_ids={id_a},{id_d}")
+        assert draw.status_code == 200
+        drawn_ids.append(draw.get_json()["item"]["id"])
+
+    assert set(drawn_ids) == {id_a, id_d}
+    has_consecutive_repeat = any(
+        drawn_ids[i] == drawn_ids[i + 1] for i in range(len(drawn_ids) - 1)
+    )
+    assert has_consecutive_repeat
+
+    assert client.get("/api/session/next?item_ids=nonexistent:item").status_code == 404
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__]))

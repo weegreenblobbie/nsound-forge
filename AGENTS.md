@@ -185,3 +185,41 @@ To ensure robust test coverage and catch edge cases, all unit tests must adhere 
 
 - Do no show code diffs in the terminal that waste tokens and context.  The user can use `git diff` to see changes. You only need to summarise what files and or functions were edited.
 - Do not write logging or debug print statements that spam the console with 10s, 100s or 1000s of lines, that also wastes context and tokens.
+
+# NsoundForge Product & UX Invariants
+
+These rules codify explicit user design decisions for the NsoundForge web application (`nsound_forge/`). Future feature work and refactors must preserve all of them:
+
+## 1. Staff Notation & Hints
+- **Zero layout shift on hints:** Toggling hint buttons (`Staff Hints`, `C Notes`, `Key Names`) must never move, resize, or shift the central exercise staff horizontally or vertically, nor shift content below the staff. Keep the pre-reserved 3-column CSS Grid (`1fr | 2.21fr | 1fr`) with `visibility: hidden/visible` and equal left/right gaps.
+- **Staff Hints layout:** Left flanking staff shows Lines (with only `"Every Good Boy Does Fine"` / `"Good Boys Do Fine Always"` below it — no bordered blue boxes or headers); right flanking staff shows Spaces. `C Notes` shows `C3, C4` / `C5, C6` (treble) and `C2, C3` / `C4, C5` (bass). Hints must never label target notes directly on the central staff before a key is played.
+- **Zero X-axis note shift on key press:** Target notes on the staff must never move horizontally when live note-name text appears or disappears. Draw all note-name labels post-layout via the single `drawNoteLabel` SVG helper in `nsound_forge/static/notation.js` (never attach `VF.Annotation` before `VF.Formatter`).
+- **Uniform note-name typography & color:** Render every note name (on-staff live, off-staff live, wrong-played, grand staff, and hint staves) with the same single helper (`font-family`, `11px`, `font-weight: 600`, `stroke="none"`). All live played notes (both on-staff and off-staff) must use the same blue (`COLORS.live`).
+- **Vertical headroom & stem direction:** Always set `autoStem: true` on `VF.StaveNote` and maintain enough SVG headroom so high notes (`G Major Scale` `E5–G5`, `C6`, bass `C5`) and deep ledger lines (`C3`, `C2`) never clip.
+- **Enharmonic flat spelling:** When an exercise uses flat keys (`F`, `Bb`, etc.) or flat notes (`Bb4`), spell piano keys, live staff annotations, and feedback with flats (`Bb4`), never sharps (`A#4`).
+- **Standalone triad key signatures:** Standalone triad exercises (`basic_triad`, `triad_quality`, `triad_spelling`) use `key: "C"` so unused sharps/flats from the key signature do not clutter the staff.
+
+## 2. MIDI Keyboard, Octave Sync & On-Screen Piano
+- **Explicit Octave Sync (`pianoSynced`):** Start with `pianoSynced = false` on every page reload/boot. Sync via the explicit **MIDI Octave Remap** modal (press lowest + highest MIDI keys silently, never graded).
+- **1-to-1 physical piano rendering:** Once synced, render the on-screen piano to the exact physical range `[low..high]` (never pad with extra grayed-out keys) and lock it there — never silently shift or change the on-screen piano range on exercise load, MIDI input, or multiple-choice review.
+- **Every staff note must be playable:** Every exercise shown (including multiple-choice `audio_mc` items) must fit inside the synced MIDI keyboard range. Switching to a clef/range outside `[low..high]` (e.g., Treble <-> Bass) must open the Octave Remap modal before starting the exercise.
+- **Octave batching:** Batch at least 10 exercises in the current synced clef/octave range before switching clefs so the user is not forced to shift octaves frequently.
+- **Piano key feedback:** Show expected/wrong/selected feedback with colored circles (`.key-dot`), never solid full-key fills, so white and black keys remain visually distinct.
+- **Configurable chord timing:** Keep the MIDI chord simultaneity threshold user-configurable (`chord_window_ms`, default `450 ms`) in Settings.
+
+## 3. Audio Playback & Synthesis
+- **Real-time Note On / Note Off:** Live MIDI and on-screen piano keys must sustain continuously until `Note Off` (with sustain pedal CC 64 support) via real-time Web Audio synthesis matching Nsound's harmonic timbre.
+- **Matched volume & limiter:** Route both `Play Audio` prompts and live keyboard voices through the unified `AudioContext -> masterGain -> DynamicsCompressorNode` bus at matched loudness without chord clipping.
+- **Browser Autoplay unlock:** Web MIDI messages do not satisfy browser Autoplay gestures. Keep an explicit click/`Enter` confirmation button on the boot Octave Remap modal whenever `AudioContext` is suspended so the first MIDI key always makes sound.
+- **Silent calibration:** Keys pressed during Octave Remap must produce no sound and never count as wrong.
+
+## 4. 60-Second Benchmark
+- **Staff selection & pre-run Octave Sync:** Allow selecting Staff/Clef (`Treble`, `Bass`, `All`) before starting and run the Octave Remap modal before starting the 60s countdown whenever the keyboard is not synced to that staff.
+- **1-second non-counted transition gap:** After each benchmark response, blank out the exercise for 1 second so the transition is unmistakable, ignore stray inputs during the gap, and exclude that 1-second gap from the 60-second active timer.
+
+## 5. Curriculum, UI Clarity & Weakest-Item Drilling
+- **Plain-English UI labels:** Never show cryptic acronyms in user-facing UI text (use `spaced repetition`, not `SRS`; `Correct / Min`, not `CRPM`; musical interval names `Major 2nd`, `Major 3rd`, `Perfect 5th`).
+- **Progressive staging & tiering:** Keep Tier 1 Sight-Reading staged (Stage 1 Treble landmarks/steps, Stage 2 Treble scales/triads, Stage 3 Bass clef) and keep arbitrary ear pitch matching (`pitch_match`) in Tier 2+.
+- **Active keyboard recall for triad spelling:** Triad spelling (`triad_spelling`) uses interactive keyboard input (chord on MIDI; one-by-one click lowest-to-highest on mouse) with **no staff and no audio until answered** (correctly or incorrectly).
+- **Exact weakest-item identification & custom drilling:** Track and display exact individual exercises with descriptive titles and prompt text on the Stats page, and provide the **Custom Drill** selector allowing the user to pick **any** exercises from the full catalog with **exercise-type filter buttons** (`All`, `Sight-Reading`, `Ear Training`, `Rhythm`, `Harmony`) and **sort toggles** (`Sort: Weakest` and `Sort: Name (A–Z)`). Drill sessions **randomly sample with replacement** over the selection, and user-selected items stay pinned until explicitly changed or cleared (never auto-deselected as accuracy improves or filters change).
+- **Audio/Staff SSOT:** Every exercise's rendered audio notes must match the notes displayed on its staff.

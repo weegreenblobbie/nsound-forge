@@ -5,6 +5,7 @@
   "use strict";
 
   const DEFAULT_CHORD_WINDOW_MS = 450;
+  const BENCH_INTER_ITEM_GAP_MS = 1000;
   const PROMPT_GAIN = 1.05;
   const FLAT_KEYS = new Set(["F", "Bb", "Eb", "Ab", "Db", "Gb", "Cb", "Dm", "Gm", "Cm", "Fm"]);
 
@@ -98,6 +99,11 @@
     terminologyMap: new Map(),
     terminologyRegex: null,
     lastStats: null,
+    drillCatalog: [],
+    drillItemIds: [],
+    drillItemMeta: new Map(),
+    drillTypeFilter: "",
+    drillSortMode: "weakest",
     activityWindow: "weekly",
     crpmTrackFilter: "",
     bench: {
@@ -106,7 +112,10 @@
       track: "sight",
       durationMs: 60000,
       startedAt: 0,
-      endsAt: 0,
+      pausedMs: 0,
+      gapActive: false,
+      gapStartedAt: 0,
+      gapTimer: null,
       timerId: null,
       pool: [],
       index: 0,
@@ -140,6 +149,14 @@
     };
 
     dom.filterChips = Array.from(document.querySelectorAll(".filter-chip"));
+    dom.weakestDrillBar = document.getElementById("weakest-drill-bar");
+    dom.drillSelectedSummary = document.getElementById("drill-selected-summary");
+    dom.drillSelectedChips = document.getElementById("drill-selected-chips");
+    dom.weakestDrillChips = document.getElementById("weakest-drill-chips");
+    dom.btnDrillTopPair = document.getElementById("btn-drill-top-pair");
+    dom.btnDrillClear = document.getElementById("btn-drill-clear");
+    dom.drillTypeBtns = Array.from(document.querySelectorAll(".drill-type-btn"));
+    dom.drillSortBtns = Array.from(document.querySelectorAll(".drill-sort-btn"));
     dom.queueDue = document.getElementById("queue-due");
     dom.queueUnseen = document.getElementById("queue-unseen");
 
@@ -201,6 +218,7 @@
     dom.statAccuracy = document.getElementById("stat-accuracy");
     dom.statDue = document.getElementById("stat-due");
     dom.weakestList = document.getElementById("weakest-list");
+    dom.btnDrillSelectedWeakest = document.getElementById("btn-drill-selected-weakest");
 
     dom.dailyGoalForm = document.getElementById("daily-goal-form");
     dom.inputDailyGoal = document.getElementById("input-daily-goal");
@@ -1782,10 +1800,13 @@
     dom.audioHint.textContent = "";
 
     const params = new URLSearchParams();
-    if (state.trackFilter) {
+    if (state.trackFilter === "weakest" && state.drillItemIds.length > 0) {
+      params.set("item_ids", state.drillItemIds.join(","));
+    } else if (state.trackFilter && state.trackFilter !== "weakest") {
       params.set("track", state.trackFilter);
     }
     if (
+      state.trackFilter !== "weakest" &&
       state.pianoSynced &&
       state.syncedMidiRange &&
       state.exercisesSinceRemap < MIN_EXERCISES_PER_OCTAVE_BLOCK
@@ -1979,35 +2000,270 @@
       dom.skillsGrid.appendChild(card);
     });
 
-    // Render Weakest Items list
-    dom.weakestList.innerHTML = "";
+    // Render Weakest Items list & focused drill bar
     const weakest = stats.weakest_items || [];
-    if (weakest.length === 0) {
+    renderWeakestList(weakest);
+    renderWeakestDrillBar();
+  }
+
+  /* ---- Weakest Items & Focused Drill ---- */
+
+  function pickSimilarWeakestPair(weakest, anchorId = null) {
+    if (!Array.isArray(weakest) || weakest.length === 0) return [];
+    if (anchorId) {
+      const anchor = weakest.find((w) => w.item_id === anchorId);
+      if (anchor) {
+        const peer =
+          weakest.find(
+            (w) =>
+              w.item_id !== anchorId &&
+              w.category &&
+              w.category === anchor.category &&
+              w.track === anchor.track
+          ) ||
+          weakest.find((w) => w.item_id !== anchorId && w.track === anchor.track) ||
+          weakest.find((w) => w.item_id !== anchorId);
+        return peer ? [anchor.item_id, peer.item_id] : [anchor.item_id];
+      }
+    }
+    for (let i = 0; i < weakest.length; i += 1) {
+      for (let j = i + 1; j < weakest.length; j += 1) {
+        if (
+          weakest[i].category &&
+          weakest[i].category === weakest[j].category &&
+          weakest[i].track === weakest[j].track
+        ) {
+          return [weakest[i].item_id, weakest[j].item_id];
+        }
+      }
+    }
+    return weakest.slice(0, 2).map((w) => w.item_id);
+  }
+
+  function startWeakestDrill(itemIds) {
+    const unique = Array.from(new Set((itemIds || []).filter(Boolean)));
+    state.drillItemIds = unique;
+    state.trackFilter = "weakest";
+    dom.filterChips.forEach((c) =>
+      c.classList.toggle("active", c.dataset.track === "weakest")
+    );
+    renderWeakestDrillBar();
+    switchView("practice");
+    loadNextExercise();
+  }
+
+  async function fetchDrillCatalog() {
+    try {
+      const resp = await fetch("/api/items");
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const items = data.items || [];
+      state.drillCatalog = items;
+      items.forEach((entry) => {
+        state.drillItemMeta.set(entry.item_id, entry);
+      });
+      renderWeakestDrillBar();
+    } catch {
+      // Keep existing catalog on transient network error.
+    }
+  }
+
+  function compareDrillEntries(a, b, sortMode) {
+    if (sortMode === "name") {
+      return String(a.label || "").localeCompare(String(b.label || ""));
+    }
+    // Sort by weakest: reviewed items first (lowest accuracy, highest lapses, slowest),
+    // followed by unreviewed items alphabetically.
+    const aReviewed = (a.attempts || 0) > 0;
+    const bReviewed = (b.attempts || 0) > 0;
+    if (aReviewed !== bReviewed) return aReviewed ? -1 : 1;
+    if (aReviewed && bReviewed) {
+      const accDiff = (a.accuracy ?? 1) - (b.accuracy ?? 1);
+      if (Math.abs(accDiff) > 1e-6) return accDiff;
+      const lapseDiff = (b.lapses || 0) - (a.lapses || 0);
+      if (lapseDiff !== 0) return lapseDiff;
+      const diffDelta = (b.difficulty || 0) - (a.difficulty || 0);
+      if (Math.abs(diffDelta) > 1e-6) return diffDelta;
+      const msDiff = (b.avg_response_ms || 0) - (a.avg_response_ms || 0);
+      if (msDiff !== 0) return msDiff;
+    }
+    return String(a.label || "").localeCompare(String(b.label || ""));
+  }
+
+  function toggleDrillSelection(itemId) {
+    const idx = state.drillItemIds.indexOf(itemId);
+    const prevCount = state.drillItemIds.length;
+    if (idx >= 0) {
+      state.drillItemIds = state.drillItemIds.filter((id) => id !== itemId);
+    } else {
+      state.drillItemIds = state.drillItemIds.concat([itemId]);
+    }
+    renderWeakestDrillBar();
+    const currentId = state.currentItem ? state.currentItem.id : "";
+    if (
+      state.drillItemIds.length > 0 &&
+      (prevCount === 0 || !state.drillItemIds.includes(currentId))
+    ) {
+      loadNextExercise();
+    }
+  }
+
+  function renderWeakestDrillBar() {
+    if (!dom.weakestDrillBar || !dom.weakestDrillChips) return;
+    const active = state.trackFilter === "weakest";
+    dom.weakestDrillBar.hidden = !active;
+    if (!active) return;
+
+    const weakest = (state.lastStats && state.lastStats.weakest_items) || [];
+    const weakestById = new Map();
+    weakest.forEach((entry) => {
+      weakestById.set(entry.item_id, entry);
+      state.drillItemMeta.set(entry.item_id, entry);
+    });
+
+    // Merge latest review stats into catalog entries without altering user selections.
+    const sourceCatalog =
+      state.drillCatalog.length > 0
+        ? state.drillCatalog.map((entry) => {
+            const fresh = weakestById.get(entry.item_id);
+            return fresh ? { ...entry, ...fresh } : entry;
+          })
+        : weakest.slice();
+    sourceCatalog.forEach((entry) => {
+      state.drillItemMeta.set(entry.item_id, entry);
+    });
+
+    if (dom.drillSelectedSummary) {
+      dom.drillSelectedSummary.textContent =
+        state.drillItemIds.length > 0
+          ? `Selected (${state.drillItemIds.length}) \u2014 random sample over your chosen exercises:`
+          : "Selected (0) \u2014 click exercises below to build your drill set:";
+    }
+
+    // 1. Render pinned selected chips (always visible regardless of type filter).
+    if (dom.drillSelectedChips) {
+      dom.drillSelectedChips.innerHTML = "";
+      state.drillItemIds.forEach((id) => {
+        const entry = state.drillItemMeta.get(id) || { item_id: id, label: id, prompt: "" };
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "drill-chip selected";
+        pill.title = `${entry.prompt || entry.label} (click to remove)`;
+        pill.textContent = `${entry.label} \u00d7`;
+        pill.addEventListener("click", () => toggleDrillSelection(id));
+        dom.drillSelectedChips.appendChild(pill);
+      });
+    }
+
+    // 2. Filter catalog by type and sort by weakest or name (A-Z).
+    const filtered = state.drillTypeFilter
+      ? sourceCatalog.filter((entry) => entry.track === state.drillTypeFilter)
+      : sourceCatalog.slice();
+    filtered.sort((a, b) => compareDrillEntries(a, b, state.drillSortMode));
+
+    dom.weakestDrillChips.innerHTML = "";
+    if (filtered.length === 0) {
+      const empty = document.createElement("span");
+      empty.className = "muted";
+      empty.textContent = "No exercises available for this filter.";
+      dom.weakestDrillChips.appendChild(empty);
+      return;
+    }
+
+    const selectedSet = new Set(state.drillItemIds);
+    filtered.forEach((entry) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = selectedSet.has(entry.item_id)
+        ? "drill-chip selected"
+        : "drill-chip";
+      btn.title = entry.prompt || entry.label;
+      const accSuffix =
+        typeof entry.accuracy === "number"
+          ? ` (${Math.round(entry.accuracy * 100)}%)`
+          : "";
+      btn.textContent = `${entry.label}${accSuffix}`;
+      btn.addEventListener("click", () => toggleDrillSelection(entry.item_id));
+      dom.weakestDrillChips.appendChild(btn);
+    });
+  }
+
+  function updateDrillSelectedButton() {
+    if (!dom.btnDrillSelectedWeakest || !dom.weakestList) return;
+    const checked = dom.weakestList.querySelectorAll("input.weakest-check:checked");
+    dom.btnDrillSelectedWeakest.disabled = checked.length === 0;
+  }
+
+  function renderWeakestList(weakest) {
+    dom.weakestList.innerHTML = "";
+    if (!weakest || weakest.length === 0) {
       const empty = document.createElement("p");
       empty.className = "muted";
       empty.textContent =
         "Complete a few reviews to see your weakest items ranked here.";
       dom.weakestList.appendChild(empty);
+      updateDrillSelectedButton();
       return;
     }
+
+    const selectedSet = new Set(state.drillItemIds);
     weakest.forEach((entry) => {
       const row = document.createElement("div");
       row.className = "weakest-row";
 
-      const left = document.createElement("strong");
-      left.textContent = `${entry.label} (${TRACK_LABELS[entry.track] || entry.track})`;
+      const left = document.createElement("label");
+      left.className = "weakest-row-left";
 
-      const right = document.createElement("span");
-      right.textContent =
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.className = "weakest-check";
+      checkbox.value = entry.item_id;
+      checkbox.checked = selectedSet.has(entry.item_id);
+      checkbox.addEventListener("change", updateDrillSelectedButton);
+
+      const info = document.createElement("div");
+      info.className = "weakest-row-info";
+
+      const title = document.createElement("strong");
+      title.textContent =
+        `${entry.label} (Tier ${entry.tier} \u00b7 ${TRACK_LABELS[entry.track] || entry.track})`;
+      info.appendChild(title);
+
+      if (entry.prompt) {
+        const promptLine = document.createElement("span");
+        promptLine.className = "weakest-row-prompt";
+        promptLine.textContent = entry.prompt;
+        info.appendChild(promptLine);
+      }
+
+      left.appendChild(checkbox);
+      left.appendChild(info);
+
+      const right = document.createElement("div");
+      right.className = "weakest-row-right";
+
+      const metrics = document.createElement("span");
+      metrics.textContent =
         `${Math.round(entry.accuracy * 100)}% acc \u00b7 ${entry.lapses} lapses \u00b7 ${entry.avg_response_ms} ms`;
+
+      const drillBtn = document.createElement("button");
+      drillBtn.type = "button";
+      drillBtn.className = "btn btn-ghost btn-sm";
+      drillBtn.textContent = "Drill Pair";
+      drillBtn.title = "Bounce between this failure and a similar weakest item in Practice";
+      drillBtn.addEventListener("click", () => {
+        startWeakestDrill(pickSimilarWeakestPair(weakest, entry.item_id));
+      });
+
+      right.appendChild(metrics);
+      right.appendChild(drillBtn);
 
       row.appendChild(left);
       row.appendChild(right);
       dom.weakestList.appendChild(row);
     });
+    updateDrillSelectedButton();
   }
-
-  /* ---- Daily Goal Settings & SVG Charts ---- */
 
   const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -2404,6 +2660,11 @@
       clearTimeout(state.bench.chordTimer);
       state.bench.chordTimer = null;
     }
+    if (state.bench.gapTimer !== null) {
+      clearTimeout(state.bench.gapTimer);
+      state.bench.gapTimer = null;
+    }
+    state.bench.gapActive = false;
   }
 
   function shuffleInPlace(arr) {
@@ -2421,8 +2682,13 @@
 
   function updateBenchmarkHud() {
     const now = performance.now();
-    const remainingMs = Math.max(0, state.bench.endsAt - now);
-    const elapsedMin = Math.max(1 / 60, (now - state.bench.startedAt) / 60000);
+    const currentGapMs = state.bench.gapActive ? now - state.bench.gapStartedAt : 0;
+    const activeElapsedMs = Math.max(
+      0,
+      now - state.bench.startedAt - state.bench.pausedMs - currentGapMs
+    );
+    const remainingMs = Math.max(0, state.bench.durationMs - activeElapsedMs);
+    const elapsedMin = Math.max(1 / 60, activeElapsedMs / 60000);
     const total = state.bench.correct + state.bench.wrong;
     const acc = total > 0 ? Math.round((state.bench.correct / total) * 100) : 100;
     const liveCrpm =
@@ -2468,7 +2734,9 @@
     state.bench.stepIndex = 0;
     state.bench.chordBuffer.clear();
     state.bench.startedAt = performance.now();
-    state.bench.endsAt = state.bench.startedAt + state.bench.durationMs;
+    state.bench.pausedMs = 0;
+    state.bench.gapActive = false;
+    state.bench.gapStartedAt = 0;
 
     dom.benchSetup.hidden = true;
     dom.benchResults.hidden = true;
@@ -2641,7 +2909,14 @@
   }
 
   function recordBenchmarkResult(correct) {
-    if (!state.bench.running) return;
+    if (!state.bench.running || state.bench.gapActive) return;
+    if (state.bench.chordTimer !== null) {
+      clearTimeout(state.bench.chordTimer);
+      state.bench.chordTimer = null;
+    }
+    state.bench.chordBuffer.clear();
+    stopPromptAudio();
+
     if (correct) {
       state.bench.correct += 1;
       dom.benchFlash.textContent = "\u2713 Correct (+1)";
@@ -2652,9 +2927,28 @@
       dom.benchFlash.className = "bench-flash wrong";
     }
     updateBenchmarkHud();
-    if (state.bench.running) {
-      loadBenchmarkItem();
-    }
+    if (!state.bench.running) return;
+
+    // 1-second blank transition gap (excluded from the 60s countdown) so each
+    // exercise change is unmistakable and stray keystrokes are ignored.
+    state.bench.gapActive = true;
+    state.bench.gapStartedAt = performance.now();
+    state.bench.currentItem = null;
+    dom.benchPrompt.textContent = "\u00a0";
+    dom.benchNotationContainer.innerHTML = "";
+    dom.benchNotationMask.hidden = true;
+    dom.benchMcContainer.innerHTML = "";
+    if (dom.btnBenchPlay) dom.btnBenchPlay.disabled = true;
+    if (state.bench.piano) state.bench.piano.clearFeedback();
+
+    state.bench.gapTimer = setTimeout(() => {
+      state.bench.pausedMs += performance.now() - state.bench.gapStartedAt;
+      state.bench.gapActive = false;
+      state.bench.gapTimer = null;
+      if (state.bench.running) {
+        loadBenchmarkItem();
+      }
+    }, BENCH_INTER_ITEM_GAP_MS);
   }
 
   function handleBenchmarkNoteInput(midi, source) {
@@ -2662,7 +2956,7 @@
       startLiveNote(midi, 96);
     }
     const item = state.bench.currentItem;
-    if (!state.bench.running || !item) return;
+    if (!state.bench.running || state.bench.gapActive || !item) return;
     if (item.exercise_type !== "visual_midi" && item.exercise_type !== "audio_midi") {
       return;
     }
@@ -2820,9 +3114,67 @@
       chip.addEventListener("click", () => {
         state.trackFilter = chip.dataset.track || "";
         dom.filterChips.forEach((c) => c.classList.toggle("active", c === chip));
-        loadNextExercise();
+        if (state.trackFilter === "weakest") {
+          const weakest = (state.lastStats && state.lastStats.weakest_items) || [];
+          if (state.drillItemIds.length === 0 && weakest.length > 0) {
+            state.drillItemIds = pickSimilarWeakestPair(weakest);
+          }
+          renderWeakestDrillBar();
+          fetchDrillCatalog();
+        } else if (dom.weakestDrillBar) {
+          dom.weakestDrillBar.hidden = true;
+        }
+        if (state.trackFilter !== "weakest" || state.drillItemIds.length > 0) {
+          loadNextExercise();
+        }
       });
     });
+
+    if (dom.btnDrillTopPair) {
+      dom.btnDrillTopPair.addEventListener("click", () => {
+        const weakest = (state.lastStats && state.lastStats.weakest_items) || [];
+        state.drillItemIds = pickSimilarWeakestPair(weakest);
+        renderWeakestDrillBar();
+        if (state.drillItemIds.length > 0) {
+          loadNextExercise();
+        }
+      });
+    }
+
+    if (dom.btnDrillClear) {
+      dom.btnDrillClear.addEventListener("click", () => {
+        state.drillItemIds = [];
+        renderWeakestDrillBar();
+      });
+    }
+
+    dom.drillTypeBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.drillTypeFilter = btn.dataset.drillType || "";
+        dom.drillTypeBtns.forEach((b) => b.classList.toggle("active", b === btn));
+        renderWeakestDrillBar();
+      });
+    });
+
+    dom.drillSortBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.drillSortMode = btn.dataset.drillSort || "weakest";
+        dom.drillSortBtns.forEach((b) => b.classList.toggle("active", b === btn));
+        renderWeakestDrillBar();
+      });
+    });
+
+    if (dom.btnDrillSelectedWeakest) {
+      dom.btnDrillSelectedWeakest.addEventListener("click", () => {
+        if (!dom.weakestList) return;
+        const ids = Array.from(
+          dom.weakestList.querySelectorAll("input.weakest-check:checked")
+        ).map((el) => el.value);
+        if (ids.length > 0) {
+          startWeakestDrill(ids);
+        }
+      });
+    }
 
     dom.btnPlayAudio.addEventListener("click", playCurrentAudio);
     dom.btnNext.addEventListener("click", loadNextExercise);
@@ -2989,6 +3341,7 @@
       }
 
       if (state.activeView === "benchmark" && state.bench.running) {
+        if (state.bench.gapActive) return;
         if (event.code === "Space") {
           event.preventDefault();
           playBenchmarkAudio();
@@ -3080,6 +3433,7 @@
     initWebMidi();
     fetchTerminology();
     fetchStats();
+    fetchDrillCatalog();
     loadNextExercise();
   }
 

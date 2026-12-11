@@ -38,6 +38,13 @@ def test_index_html_and_static_assets_served() -> None:
     assert "btn-octave-remap" in html
     assert "btn-remap-continue" in html
     assert "piano-sync-badge" in html
+    assert "weakest-drill-bar" in html
+    assert "drill-selected-chips" in html
+    assert "btn-drill-top-pair" in html
+    assert "btn-drill-clear" in html
+    assert "data-drill-type" in html
+    assert "data-drill-sort" in html
+    assert "btn-drill-selected-weakest" in html
     assert "/static/style.css" in html
     assert "/static/notation.js" in html
     assert "/static/piano.js" in html
@@ -45,9 +52,9 @@ def test_index_html_and_static_assets_served() -> None:
 
     for path, expected_snippet in (
         ("/static/style.css", ".remap-modal-backdrop"),
-        ("/static/notation.js", "c_low"),
+        ("/static/notation.js", "drawNoteLabel"),
         ("/static/piano.js", "setExactRange"),
-        ("/static/app.js", "handleRemapMidiPress"),
+        ("/static/app.js", "BENCH_INTER_ITEM_GAP_MS"),
     ):
         asset = client.get(path)
         assert asset.status_code == 200, f"Failed to serve {path}"

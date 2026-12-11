@@ -135,6 +135,36 @@ def create_app(db_path: str | Path | None = None) -> Flask:
 
     @app.get("/api/session/next")
     def api_session_next() -> Response | tuple[Response, int]:
+        item_ids_raw = request.args.get("item_ids", "").strip()
+        if item_ids_raw:
+            requested_ids = [
+                part.strip() for part in item_ids_raw.split(",") if part.strip()
+            ]
+            candidates: list[tuple[dict[str, object], object]] = []
+            seen_ids: set[str] = set()
+            for item_id in requested_ids:
+                if item_id in seen_ids:
+                    continue
+                seen_ids.add(item_id)
+                found = db.get_item(item_id)
+                if found is not None:
+                    candidates.append((found, db.get_srs_state(item_id)))
+            if not candidates:
+                return jsonify({"error": "No matching curriculum items found"}), 404
+
+            # Randomly sample with replacement so drilling 2 failures is unpredictable.
+            chosen_item, chosen_state = random.choice(candidates)
+            return jsonify(
+                {
+                    "item": chosen_item,
+                    "srs": chosen_state.to_dict() if chosen_state is not None else None,
+                    "queue": {
+                        "due_count": len(candidates),
+                        "unseen_count": 0,
+                    },
+                }
+            )
+
         track_param = request.args.get("track", "").strip().lower() or None
         if track_param is not None and track_param not in TRACKS:
             return (
@@ -270,6 +300,10 @@ def create_app(db_path: str | Path | None = None) -> Flask:
     @app.get("/api/stats")
     def api_stats() -> Response:
         return jsonify(db.get_stats())
+
+    @app.get("/api/items")
+    def api_items() -> Response:
+        return jsonify({"items": db.get_drill_catalog()})
 
     @app.get("/api/settings")
     def api_get_settings() -> Response:

@@ -60,12 +60,40 @@
           <button class="filter-chip" data-track="ear">Ear Training</button>
           <button class="filter-chip" data-track="rhythm">Rhythm</button>
           <button class="filter-chip" data-track="harmony">Harmony</button>
+          <button class="filter-chip" data-track="weakest">Custom Drill</button>
         </div>
         <div class="queue-meta">
           <span id="queue-due">Due: 0</span>
           <span class="sep">&middot;</span>
           <span id="queue-unseen">New: 0</span>
         </div>
+      </div>
+
+      <div id="weakest-drill-bar" class="weakest-drill-bar" hidden>
+        <div class="weakest-drill-header">
+          <span id="drill-selected-summary" class="weakest-drill-title">
+            Selected (0) &mdash; random sample over your chosen exercises:
+          </span>
+          <div class="drill-header-actions">
+            <button id="btn-drill-top-pair" class="btn btn-ghost btn-sm" type="button">Top 2 Weakest</button>
+            <button id="btn-drill-clear" class="btn btn-ghost btn-sm" type="button">Clear</button>
+          </div>
+        </div>
+        <div id="drill-selected-chips" class="drill-selected-chips"></div>
+        <div class="drill-controls-row">
+          <div class="drill-type-filters" role="group" aria-label="Filter drill exercises by type">
+            <button type="button" class="drill-type-btn active" data-drill-type="">All Types</button>
+            <button type="button" class="drill-type-btn" data-drill-type="sight">Sight-Reading</button>
+            <button type="button" class="drill-type-btn" data-drill-type="ear">Ear Training</button>
+            <button type="button" class="drill-type-btn" data-drill-type="rhythm">Rhythm</button>
+            <button type="button" class="drill-type-btn" data-drill-type="harmony">Harmony</button>
+          </div>
+          <div class="drill-sort-controls" role="group" aria-label="Sort drill exercises">
+            <button type="button" class="drill-sort-btn active" data-drill-sort="weakest">Sort: Weakest</button>
+            <button type="button" class="drill-sort-btn" data-drill-sort="name">Sort: Name (A&ndash;Z)</button>
+          </div>
+        </div>
+        <div id="weakest-drill-chips" class="weakest-drill-chips"></div>
       </div>
 
       <article class="exercise-card">
@@ -424,7 +452,15 @@
       </div>
 
       <div class="weakest-card">
-        <h3>Weakest Items</h3>
+        <div class="card-header-row">
+          <div>
+            <h3>Weakest Items</h3>
+            <p class="muted">Check 2 or more failures to bounce between them in Daily Practice.</p>
+          </div>
+          <button id="btn-drill-selected-weakest" class="btn btn-primary btn-sm" type="button" disabled>
+            Drill Selected
+          </button>
+        </div>
         <div id="weakest-list" class="weakest-list">
           <p class="muted">Complete a few reviews to see your weakest items ranked here.</p>
         </div>

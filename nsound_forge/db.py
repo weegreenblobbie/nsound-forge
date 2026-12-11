@@ -604,6 +604,10 @@ class Database:
                     "tier": int(row["tier"]),
                     "track": row["track"],
                     "label": payload.get("label", row["id"]),
+                    "prompt": payload.get("prompt", ""),
+                    "category": payload.get("category", ""),
+                    "stage_title": payload.get("stage_title", ""),
+                    "clef": payload.get("clef", "treble"),
                     "attempts": attempts,
                     "accuracy": round(correct_attempts / attempts, 4) if attempts else 0.0,
                     "lapses": int(row["lapses"]),
@@ -612,6 +616,53 @@ class Database:
                 }
             )
         return weakest
+
+    def get_drill_catalog(self) -> list[dict[str, Any]]:
+        """Return every curriculum item with optional review stats for custom drilling."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT i.id, i.tier, i.track, i.exercise_type, i.payload_json,
+                       COALESCE(s.lapses, 0) AS lapses,
+                       COALESCE(s.difficulty, 5.0) AS difficulty,
+                       COALESCE(s.avg_response_ms, 0) AS avg_response_ms,
+                       COUNT(r.id) AS attempts,
+                       COALESCE(SUM(CASE WHEN r.correct = 1 THEN 1 ELSE 0 END), 0) AS correct_attempts
+                FROM items i
+                LEFT JOIN srs_state s ON s.item_id = i.id
+                LEFT JOIN review_logs r ON r.item_id = i.id
+                GROUP BY i.id
+                ORDER BY i.tier ASC, i.track ASC, i.id ASC
+                """
+            ).fetchall()
+
+        catalog: list[dict[str, Any]] = []
+        for row in rows:
+            attempts = int(row["attempts"] or 0)
+            correct_attempts = int(row["correct_attempts"] or 0)
+            payload = json.loads(row["payload_json"])
+            catalog.append(
+                {
+                    "item_id": row["id"],
+                    "tier": int(row["tier"]),
+                    "track": row["track"],
+                    "exercise_type": row["exercise_type"],
+                    "label": payload.get("label", row["id"]),
+                    "prompt": payload.get("prompt", ""),
+                    "category": payload.get("category", ""),
+                    "stage": int(payload.get("stage", 1)),
+                    "stage_title": payload.get("stage_title", ""),
+                    "clef": payload.get("clef", "treble"),
+                    "attempts": attempts,
+                    "accuracy": (
+                        round(correct_attempts / attempts, 4) if attempts > 0 else None
+                    ),
+                    "lapses": int(row["lapses"] or 0),
+                    "difficulty": round(float(row["difficulty"]), 3),
+                    "avg_response_ms": int(row["avg_response_ms"] or 0),
+                }
+            )
+        return catalog
 
     def get_daily_goal(self) -> int:
         """Return the user's configured daily exercise goal (default 20)."""

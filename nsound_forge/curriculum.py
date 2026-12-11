@@ -242,7 +242,7 @@ def _tier1_ear_items() -> list[CurriculumItem]:
                     "stage_title": "Diatonic Pitch Matching",
                     "category": "pitch_match",
                     "prompt": "Listen to the C major cadence and match the target pitch",
-                    "label": f"Pitch Match: {note_name}",
+                    "label": f"Ear Pitch Match (C Major Cadence -> {note_name})",
                     "clef": "treble",
                     "key": "C",
                     "cadence_key": "C",
